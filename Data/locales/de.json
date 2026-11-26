@@ -1490,6 +1490,7 @@
     "mono.world.save_failed":  "Speichern fehlgeschlagen!",
     "mono.world.cannot_equip":  "Das kann nicht ausgerüstet werden.",
     "mono.world.heal_in_combat":  "Heilen ist nicht möglich, solange Monster dich angreifen.",
+    "mono.world.gather_skill_low":  "Deine Sammelfertigkeit reicht dafür nicht aus.",
     "mono.world.cannot_heal":  "Hier gibt es keine Heilung.",
     "mono.world.quest_not_acceptable":  "Mit dieser Quest geht das gerade nicht.",
     "mono.world.quest_not_done":  "Die Questziele sind noch nicht erfüllt.",

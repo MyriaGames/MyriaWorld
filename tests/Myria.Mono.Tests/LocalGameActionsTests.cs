@@ -34,10 +34,8 @@ public class LocalGameActionsTests
     {
         var s = (EquipmentItem)ItemFactory.CreateItem(Sword)!;
         s.UpgradeLevel = upgradeLevel;
-        // items.json says 1, but ItemFactory.BuildEquipment doesn't copy MaxStackSize, so
-        // equipment gets Item's default of 50 and a +3 copy merges into a +0 stack (Lib bug,
-        // reported separately). Pin the intended value so these tests model distinct copies.
-        s.MaxStackSize = 1;
+        // No MaxStackSize workaround needed any more: equipment no longer stacks (MONO-001,
+        // fixed in Lib by the v03 session), so two copies stay two items.
         return s;
     }
 

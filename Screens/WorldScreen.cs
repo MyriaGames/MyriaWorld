@@ -996,6 +996,9 @@ public class WorldScreen : Screen
                 case "inventory_full":
                     AddFloatText(L("mono.world.inventory_full"), new Color(200, 80, 60));
                     break;
+                case "skill_too_low": // spots can require a job skill level (Lib v0.3)
+                    AddFloatText(L("mono.world.gather_skill_low"), new Color(200, 165, 60));
+                    break;
                 default: // depleted, no_spots, wrong_room
                     AddFloatText(LF("mono.world.node_depleted", node.Label), new Color(160, 140, 100));
                     break;

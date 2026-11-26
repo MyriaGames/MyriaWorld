@@ -1495,6 +1495,7 @@
   "mono.world.save_failed": "Saving failed!",
   "mono.world.cannot_equip": "Can't equip that.",
   "mono.world.heal_in_combat": "Can't heal while monsters are attacking you.",
+  "mono.world.gather_skill_low": "Your gathering skill is too low for this.",
   "mono.world.cannot_heal": "No healing available here.",
   "mono.world.quest_not_acceptable": "You can't do that with this quest right now.",
   "mono.world.quest_not_done": "The quest's objectives aren't complete yet.",

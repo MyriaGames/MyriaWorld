@@ -45,6 +45,7 @@ public sealed class LocalGameActions(Character player, Func<int?> currentRoomId,
         {
             GatherResult.Success       => new GatherActionResult(true, null, o.ItemId, o.Amount, o.XpGranted, o.JobId),
             GatherResult.NoTool        => new GatherActionResult(false, "no_tool", null, 0, 0, null),
+            GatherResult.SkillTooLow   => new GatherActionResult(false, "skill_too_low", null, 0, 0, null),
             GatherResult.InventoryFull => new GatherActionResult(false, "inventory_full", null, 0, 0, null),
             GatherResult.Depleted      => new GatherActionResult(false, "depleted", null, 0, 0, null, 0),
             _                          => new GatherActionResult(false, "no_spots", null, 0, 0, null),
