@@ -101,6 +101,11 @@ C is the only option that keeps characters shared. That is its one real advantag
 | Quest accept / turn-in | `AcceptQuest` `:2264`, `TurnInQuest` `:2280` |
 | Equip / unequip, class / job change | `TryEquip` `:3183`, `:2405`, `:2071` |
 
+**Progress:**
+- ✅ *Slice 1 (2026-11-26), non-combat actions:* gather, craft, upgrade, buy, sell, quest accept/turn-in, equip/unequip and class/job change now go through `Actions/IGameActions.cs`. `LocalGameActions` holds the logic and `ActionRunner` delivers results on the game thread. The server's reason codes and Lib's shared result types (`Models/Dto/GameActionResults.cs`) are used throughout.
+- ⬜ *Slice 2, combat and kill rewards:* `OnMonsterKilled`, damage formulas, death. This one depends on the option chosen above.
+- ⬜ *Slice 3, regen/heal:* mana regen, healing, respawn refills.
+
 The proposed step: introduce an action backend interface (`IGameActions`: `Attack`, `CastSkill`, `Gather`, `Buy`, `Sell`, `Craft`, `AcceptQuest`, …) with `LocalGameActions` (today's code, moved out of `WorldScreen`) and later `RemoteGameActions` (hub calls). It is pure client refactoring, keeps offline play working, can be done and tested now, and doesn't depend on the server decision except for D.
 
 ## Bugs found during the survey (separate from this decision)

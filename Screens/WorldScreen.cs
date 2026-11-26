@@ -11,6 +11,7 @@ using Myria.Lib.Core.Services.Manager;
 using Myria.Lib.Core.Systems;
 using Myria.Lib.Core.Systems.Enums;
 using Myria.Lib.Core.Systems.Events;
+using Myria.Mono.Actions;
 using Myria.Mono.Services;
 using Myria.Mono.UI;
 using Myria.Mono.World;
@@ -51,6 +52,11 @@ public class WorldScreen : Screen
     private List<WorldNpc> _npcs      = new();
     private WorldNpc?      _nearbyNpc;       // NPC within interact range
     private WorldNpc?      _npcDialog;       // NPC whose panel is currently open
+
+    // Every non-combat state change goes through here (offline: LocalGameActions; online later:
+    // the realm hub). Results arrive via _runner on the game thread.
+    private IGameActions        _actions = null!;
+    private readonly ActionRunner _runner = new();
 
     // ── Gather node state ─────────────────────────────────────────────────────
     private readonly Dictionary<int, List<WorldGatherNode>> _faceGatherNodes = new();
@@ -104,20 +110,14 @@ public class WorldScreen : Screen
     private readonly List<WorldLootDrop> _lootDrops = new();
     private const float PickupRange = 3f;
 
-    // ── Inventory overlay ─────────────────────────────────────────────────────
-    private InventoryOverlay _inventoryOverlay = null!;
-    private bool             _inventoryOpen;
-
     // Minimap
     private MinimapRenderer _minimapRenderer = null!;
 
     // NPCs, dialogue, shop & quest log
     private readonly List<WorldNpc>    _worldNpcs         = new();
     private readonly DialogueOverlay   _dialogueOverlay   = new();
-    private readonly ShopOverlay       _shopOverlay       = new();
     private readonly QuestLogOverlay   _questLogOverlay   = new();
     private readonly ZoneTransitionOverlay _zoneOverlay   = new();
-    private readonly PauseMenuOverlay  _pauseMenu         = new();
     private readonly DayNightCycle     _dayNight          = new();
     private readonly WeatherSystem    _weather           = new();
     private readonly WorldMapOverlay  _worldMap          = new();
@@ -247,6 +247,8 @@ public class WorldScreen : Screen
         _spawnZones.Build(gd, _navMesh, _heights);
         (_decoVerts, _decoIdx, _buildings, _waypoints) = WorldDecorationSpawner.Build(_navMesh, _heights);
 
+        _actions = new LocalGameActions(_player, () => _currentRoom?.Id, IsNpcInRange);
+
         var progress = Myria.Mono.Services.WorldProgressService.Load(_player.Name);
         foreach (int room in progress.DiscoveredWaypointRooms) _discoveredWpRooms.Add(room);
         foreach (int face in progress.VisitedFaces)            _visitedFaces.Add(face);
@@ -330,6 +332,8 @@ public class WorldScreen : Screen
         float dt = (float)gt.ElapsedGameTime.TotalSeconds;
         var   kb = Keyboard.GetState();
         var   ms = Mouse.GetState();
+
+        _runner.Pump(); // deliver results of actions that completed since last frame (online only)
 
         // Quest talking screen — advance/cancel its own way, block everything else while a line
         // is showing (matches the priority every other blocking panel in this file gets).
@@ -782,7 +786,7 @@ public class WorldScreen : Screen
         => current.IsKeyDown(key) && !_prevKb.IsKeyDown(key);
 
     private bool IsOverUI(int x, int y) =>
-        _inventoryOpen || _shopOverlay.IsOpen || _questLogOverlay.IsOpen || _pauseMenu.IsOpen || _skillBarBounds.Contains(x, y);
+        _questLogOverlay.IsOpen || _skillBarBounds.Contains(x, y);
 
     // ── Movement ──────────────────────────────────────────────────────────────
 
@@ -793,6 +797,13 @@ public class WorldScreen : Screen
         var room = roomId.HasValue ? WorldDataService.GetRoom(roomId.Value) : null;
         return room == null || WorldDataService.CanEnter(_player, room);
     }
+
+    /// <summary>Same rule as the nearby-NPC detection in Update: an NPC on the current face within
+    /// interact range. The action backend asks this before any NPC service (shop, craft, quest...).</summary>
+    private bool IsNpcInRange(string npcId) => _npcs.Any(n =>
+        string.Equals(n.Data.Id, npcId, StringComparison.OrdinalIgnoreCase) &&
+        Vector3.Distance(new Vector3(_pos.X, 0f, _pos.Z), new Vector3(n.Position.X, 0f, n.Position.Z))
+            < WorldNpc.InteractRange);
 
     private void MoveCharacter(Vector3 dir, float dt)
     {
@@ -961,30 +972,34 @@ public class WorldScreen : Screen
             return;
         }
 
-        var outcome = GatherService.Gather(_player, _currentRoom);
-        switch (outcome.Result)
+        var node = _nearbyNode; // the player may walk off before an online result arrives
+        _runner.Run(_actions.GatherAsync(_currentRoom.Id), r =>
         {
-            case GatherResult.Success:
-                _nearbyNode.TryConsume();
-                AddFloatText($"+ {_nearbyNode.Label}", new Color(120, 200, 120));
-                break;
-            case GatherResult.NoTool:
-                string toolHint = _nearbyNode.Type switch
-                {
-                    GatheringType.Ore  => L("mono.world.need_pickaxe"),
-                    GatheringType.Tree => L("mono.world.need_axe"),
-                    _                  => L("mono.world.need_tool"),
-                };
-                AddFloatText(toolHint, new Color(200, 165, 60));
-                break;
-            case GatherResult.InventoryFull:
-                AddFloatText(L("mono.world.inventory_full"), new Color(200, 80, 60));
-                break;
-            case GatherResult.Depleted:
-            case GatherResult.NoSpots:
-                AddFloatText(LF("mono.world.node_depleted", _nearbyNode.Label), new Color(160, 140, 100));
-                break;
-        }
+            if (r.Success)
+            {
+                node.TryConsume(); // the node's visual charges are client-side presentation
+                AddFloatText($"+ {node.Label}", new Color(120, 200, 120));
+                return;
+            }
+            switch (r.Reason)
+            {
+                case "no_tool":
+                    string toolHint = node.Type switch
+                    {
+                        GatheringType.Ore  => L("mono.world.need_pickaxe"),
+                        GatheringType.Tree => L("mono.world.need_axe"),
+                        _                  => L("mono.world.need_tool"),
+                    };
+                    AddFloatText(toolHint, new Color(200, 165, 60));
+                    break;
+                case "inventory_full":
+                    AddFloatText(L("mono.world.inventory_full"), new Color(200, 80, 60));
+                    break;
+                default: // depleted, no_spots, wrong_room
+                    AddFloatText(LF("mono.world.node_depleted", node.Label), new Color(160, 140, 100));
+                    break;
+            }
+        });
     }
 
     // ── Targeting ─────────────────────────────────────────────────────────────
@@ -1819,8 +1834,8 @@ public class WorldScreen : Screen
             }
         }
 
-        // ── Skill bar (bottom centre) — hidden while inventory is open ───────
-        if (!_inventoryOpen) DrawSkillBar(sb);
+        // ── Skill bar (bottom centre) ─────────────────────────────────────────
+        DrawSkillBar(sb);
 
         // ── Control hint (very bottom) ────────────────────────────────────────
         string hint = L("mono.world.controls_hint");
@@ -2148,18 +2163,33 @@ public class WorldScreen : Screen
     private void HandleLearnJob()
     {
         if (_npcDialog == null) return;
-        string? jobId = _npcDialog.Data.MasterJobId;
-        if (string.IsNullOrEmpty(jobId)) { _npcDialogFeedback = L("mono.world.no_job"); _npcDialogFeedbackTimer = 2f; return; }
-        if (_player.ActiveJobId == jobId) { _npcDialogFeedback = L("mono.world.job_already"); _npcDialogFeedbackTimer = 2f; return; }
-        if (!JobManager.CanChangeJob(_player))
+        string jobId = _npcDialog.Data.MasterJobId ?? "";
+        _runner.Run(_actions.SetActiveJobAsync(_npcDialog.Data.Id, jobId), r =>
         {
-            int days = (int)JobManager.GetCooldownRemaining(_player).TotalDays + 1;
-            _npcDialogFeedback = LF("mono.world.job_cooldown", days); _npcDialogFeedbackTimer = 3f; return;
-        }
-        JobManager.SetActiveJob(_player, jobId);
-        var job = JobManager.GetById(jobId);
-        string name = job?.Name?.Length > 0 ? job.Name : (char.ToUpper(jobId[0]) + jobId[1..]);
-        _npcDialogFeedback = LF("mono.world.job_active", name); _npcDialogFeedbackTimer = 3f;
+            if (r.Success)
+            {
+                var job = JobManager.GetById(jobId);
+                string name = job?.Name?.Length > 0 ? job.Name : (char.ToUpper(jobId[0]) + jobId[1..]);
+                NpcFeedback(LF("mono.world.job_active", name), 3f);
+                return;
+            }
+            switch (r.Reason)
+            {
+                case "no_job":             NpcFeedback(L("mono.world.no_job"), 2f); break;
+                case "job_already_active": NpcFeedback(L("mono.world.job_already"), 2f); break;
+                case "job_cooldown":
+                    int days = (int)JobManager.GetCooldownRemaining(_player).TotalDays + 1;
+                    NpcFeedback(LF("mono.world.job_cooldown", days), 3f);
+                    break;
+                default:                   NpcFeedback(L("mono.world.no_job"), 2f); break;
+            }
+        });
+    }
+
+    private void NpcFeedback(string text, float seconds)
+    {
+        _npcDialogFeedback      = text;
+        _npcDialogFeedbackTimer = seconds;
     }
 
     private void HandleSubPanelClick(Point pos)
@@ -2256,17 +2286,18 @@ public class WorldScreen : Screen
 
         if (maxQty > 0 && _craftQty > 0 && new Rectangle(dx, py + 300, 120, 36).Contains(pos))
         {
-            var outcome = CraftExecutionService.Craft(_player, _npcDialog!.Data, recipe.OutputId, _craftQty);
-            _npcDialogFeedback = outcome.Success
-                ? LF("mono.world.crafted", outcome.Amount, WorldDataService.Localize($"item.{recipe.OutputId}"))
-                : outcome.Reason switch
-                {
-                    "missing_ingredients" => L("mono.world.not_enough_materials"),
-                    "inventory_full"      => L("mono.world.inventory_full"),
-                    _                     => L("mono.world.cannot_craft")
-                };
-            _npcDialogFeedbackTimer = 2.5f;
-            if (outcome.Success) LoadCraftRecipes(recipe.OutputId);
+            _runner.Run(_actions.CraftAsync(_npcDialog!.Data.Id, recipe.OutputId, _craftQty), r =>
+            {
+                NpcFeedback(r.Success
+                    ? LF("mono.world.crafted", r.Amount, WorldDataService.Localize($"item.{recipe.OutputId}"))
+                    : r.Reason switch
+                    {
+                        "missing_ingredients" => L("mono.world.not_enough_materials"),
+                        "inventory_full"      => L("mono.world.inventory_full"),
+                        _                     => L("mono.world.cannot_craft")
+                    }, 2.5f);
+                if (r.Success) LoadCraftRecipes(recipe.OutputId);
+            });
         }
     }
 
@@ -2292,17 +2323,19 @@ public class WorldScreen : Screen
         if (new Rectangle(dx, py + 300, 120, 36).Contains(pos))
         {
             string currentId = item.Id;
-            var outcome = CraftExecutionService.Upgrade(_player, _npcDialog!.Data, item);
-            _npcDialogFeedback = outcome.Success
-                ? LF("mono.world.upgraded", WorldDataService.Localize($"item.{item.Id}"), outcome.UpgradeLevel)
-                : outcome.Reason switch
-                {
-                    "knowledge_required" => L("mono.world.knowledge_low"),
-                    "missing_materials"  => L("mono.world.not_enough_materials"),
-                    _                    => L("mono.world.cannot_upgrade")
-                };
-            _npcDialogFeedbackTimer = 2.5f;
-            if (outcome.Success) LoadUpgradeItems(currentId);
+            var itemRef = new ItemRef(item.Id, _player.Inventory.Items.IndexOf(item));
+            _runner.Run(_actions.UpgradeAsync(_npcDialog!.Data.Id, itemRef), r =>
+            {
+                NpcFeedback(r.Success
+                    ? LF("mono.world.upgraded", WorldDataService.Localize($"item.{currentId}"), r.UpgradeLevel)
+                    : r.Reason switch
+                    {
+                        "knowledge_required" => L("mono.world.knowledge_low"),
+                        "missing_materials"  => L("mono.world.not_enough_materials"),
+                        _                    => L("mono.world.cannot_upgrade")
+                    }, 2.5f);
+                if (r.Success) LoadUpgradeItems(currentId);
+            });
         }
     }
 
@@ -2353,47 +2386,22 @@ public class WorldScreen : Screen
     {
         if (_player.ActiveQuests.Any(q => q.Id == template.Id)) return;
 
-        var clone = template.Clone();
-        clone.Status = clone.IsTalkOnly ? QuestStatus.Completed : QuestStatus.InProgress;
-        clone.GrantAcceptItems(_player);
-        _player.ActiveQuests.Add(clone);
-
-        _npcDialogFeedback      = LF("mono.world.quest_accepted", WorldDataService.Localize(clone.Name));
-        _npcDialogFeedbackTimer = 3f;
+        string name = WorldDataService.Localize(template.Name);
+        _runner.Run(_actions.AcceptQuestAsync(template.Id), r =>
+            NpcFeedback(r.Success ? LF("mono.world.quest_accepted", name) : L("mono.world.quest_not_acceptable"), 3f));
     }
 
-    /// <summary>Mirrors Console's OfferQuestReturns / Wpf's ExecuteQuestAction return branch —
-    /// <paramref name="active"/> must be the character's own live instance (from
-    /// _player.ActiveQuests), not a template, since its Status/progress get mutated here.</summary>
+    /// <summary>Mirrors Console's OfferQuestReturns / Wpf's ExecuteQuestAction return branch.
+    /// The backend re-verifies the objectives before paying out, as the server does.</summary>
     private void TurnInQuest(Quest active)
     {
-        var real = _player.ActiveQuests.FirstOrDefault(q => q.Id == active.Id);
-        if (real == null) return;
-
-        real.GrantRewards(_player);
-
-        if (real.IsRepeatable)
+        string name = WorldDataService.Localize(active.Name);
+        _runner.Run(_actions.TurnInQuestAsync(active.Id), r =>
         {
-            if (!_player.RepeatableQuestRecords.TryGetValue(real.Id, out var record))
-            {
-                record = new RepeatRecord();
-                _player.RepeatableQuestRecords[real.Id] = record;
-            }
-            if (record.LastCompletionDate?.Date != DateTime.Today) record.CompletionsToday = 0;
-            record.TimesCompleted++;
-            record.CompletionsToday++;
-            record.LastCompletionDate = DateTime.Now;
-            _player.ActiveQuests.Remove(real);
-        }
-        else
-        {
-            real.Status = QuestStatus.Returned;
-            _player.CompletedQuests.Add(real);
-            _player.ActiveQuests.Remove(real);
-        }
-
-        _npcDialogFeedback      = LF("mono.world.quest_turned_in", WorldDataService.Localize(real.Name));
-        _npcDialogFeedbackTimer = 3f;
+            NpcFeedback(r.Success ? LF("mono.world.quest_turned_in", name)
+                      : r.Reason == "objectives_not_met" ? L("mono.world.quest_not_done")
+                      : L("mono.world.quest_not_acceptable"), 3f);
+        });
     }
 
     private void HandleShopClick(Point pos)
@@ -2416,14 +2424,13 @@ public class WorldScreen : Screen
         if (_shopItemIdx >= 0 && _shopItemIdx < items.Count
             && new Rectangle(dx, py + 300, 120, 36).Contains(pos))
         {
-            var result = _npcDialog.Data.BuyItem(_player, items[_shopItemIdx]);
-            _npcDialogFeedback = result.Success ? L("mono.world.purchased") : result.MessageKey switch
-            {
-                "npc.action.buy.notEnoughMoney" => L("mono.world.not_enough_money"),
-                "npc.action.buy.inventoryFull"  => L("mono.world.inventory_full"),
-                _                               => L("mono.world.cannot_purchase")
-            };
-            _npcDialogFeedbackTimer = 2.5f;
+            _runner.Run(_actions.BuyAsync(_npcDialog.Data.Id, items[_shopItemIdx].Id, 1), r =>
+                NpcFeedback(r.Success ? L("mono.world.purchased") : r.Reason switch
+                {
+                    "not_enough_money" => L("mono.world.not_enough_money"),
+                    "inventory_full"   => L("mono.world.inventory_full"),
+                    _                  => L("mono.world.cannot_purchase")
+                }, 2.5f));
         }
     }
 
@@ -2446,24 +2453,21 @@ public class WorldScreen : Screen
 
         if (_sellItemIdx >= 0 && _sellItemIdx < items.Count)
         {
-            var item = items[_sellItemIdx];
-            // Sell 1
-            if (new Rectangle(dx, py + 296, 110, 34).Contains(pos))
+            var item    = items[_sellItemIdx];
+            var itemRef = new ItemRef(item.Id, _sellItemIdx);
+            // Sell 1, or Sell All of the stack
+            bool sellOne = new Rectangle(dx, py + 296, 110, 34).Contains(pos);
+            bool sellAll = !sellOne && item.StackSize > 1 && new Rectangle(dx + 118, py + 296, 110, 34).Contains(pos);
+            if (sellOne || sellAll)
             {
-                int val = JobManager.GetSellValue(item, _player);
-                var r   = _npcDialog!.Data.SellItem(_player, item, 1);
-                _npcDialogFeedback = r.Success ? LF("mono.world.sold", val) : L("mono.world.cannot_sell");
-                _npcDialogFeedbackTimer = 2.5f;
-                _sellItemIdx = Math.Min(_sellItemIdx, Math.Max(0, _player.Inventory.Items.Count - 1));
-            }
-            // Sell All
-            else if (item.StackSize > 1 && new Rectangle(dx + 118, py + 296, 110, 34).Contains(pos))
-            {
-                int total = JobManager.GetSellValue(item, _player) * item.StackSize;
-                var r     = _npcDialog!.Data.SellItem(_player, item, item.StackSize);
-                _npcDialogFeedback = r.Success ? LF("mono.world.sold_all", total) : L("mono.world.cannot_sell");
-                _npcDialogFeedbackTimer = 2.5f;
-                _sellItemIdx = Math.Min(_sellItemIdx, Math.Max(0, _player.Inventory.Items.Count - 1));
+                int qty = sellOne ? 1 : item.StackSize;
+                _runner.Run(_actions.SellAsync(_npcDialog!.Data.Id, itemRef, qty), r =>
+                {
+                    NpcFeedback(!r.Success ? L("mono.world.cannot_sell")
+                              : sellOne    ? LF("mono.world.sold", r.TotalGain)
+                              :              LF("mono.world.sold_all", r.TotalGain), 2.5f);
+                    _sellItemIdx = Math.Min(_sellItemIdx, Math.Max(0, _player.Inventory.Items.Count - 1));
+                });
             }
         }
     }
@@ -2490,20 +2494,11 @@ public class WorldScreen : Screen
             bool isSame   = selCls.Equals(_player.Class, StringComparison.OrdinalIgnoreCase);
             if (!isSame && new Rectangle(dx, py + H - 94, 160, 36).Contains(pos))
             {
-                bool ok = ClassManager.SetClass(_player, selCls);
-                if (ok)
-                {
-                    WorldDataService.PrepareCharacter(_player);
-                    _npcDialogFeedback = LF("mono.world.class_changed", selCls);
-                }
-                else
-                {
-                    var rem = ClassManager.GetClassChangeCooldownRemaining(_player);
-                    _npcDialogFeedback = rem > TimeSpan.Zero
-                        ? LF("mono.world.class_cooldown", (int)rem.TotalDays + 1)
-                        : L("mono.world.cannot_change_class");
-                }
-                _npcDialogFeedbackTimer = 3f;
+                _runner.Run(_actions.ChangeClassAsync(_npcDialog!.Data.Id, selCls), r =>
+                    NpcFeedback(r.Success ? LF("mono.world.class_changed", selCls)
+                              : r.Reason == "class_cooldown"
+                                  ? LF("mono.world.class_cooldown", (int)ClassManager.GetClassChangeCooldownRemaining(_player).TotalDays + 1)
+                                  : L("mono.world.cannot_change_class"), 3f));
             }
         }
     }
@@ -3304,36 +3299,19 @@ public class WorldScreen : Screen
         var items = _player.Inventory.Items;
         if (idx < 0 || idx >= items.Count) return;
         if (items[idx] is not EquipmentItem eq) return;
-        if (!eq.IsUsableBy(_player))
+
+        string name = WorldDataService.GetItemName(eq);
+        _runner.Run(_actions.EquipAsync(new ItemRef(eq.Id, idx)), r =>
         {
-            AddFloatText(L("mono.world.wrong_class_item"), new Color(200, 80, 60));
-            return;
-        }
-
-        // What's currently in that slot?
-        EquipmentItem? displaced = eq.SlotType switch
-        {
-            EquipmentType.Weapon    => _player.WeaponSlot,
-            EquipmentType.Armor     => _player.ArmorSlot,
-            EquipmentType.Accessory => _player.AccessorySlot,
-            _                       => null
-        };
-
-        _player.Inventory.RemoveItem(eq);
-
-        // Return displaced item to inventory (can't fail — we just freed a slot)
-        if (displaced != null)
-            _player.Inventory.AddItem(displaced, _player);
-
-        switch (eq.SlotType)
-        {
-            case EquipmentType.Weapon:    _player.WeaponSlot    = eq; break;
-            case EquipmentType.Armor:     _player.ArmorSlot     = eq; break;
-            case EquipmentType.Accessory: _player.AccessorySlot = eq; break;
-        }
-
-        _inventorySelected = -1;
-        AddFloatText(LF("mono.world.equipped", WorldDataService.GetItemName(eq)), new Color(120, 200, 120));
+            if (!r.Success)
+            {
+                AddFloatText(r.Reason == "wrong_class" ? L("mono.world.wrong_class_item") : L("mono.world.cannot_equip"),
+                             new Color(200, 80, 60));
+                return;
+            }
+            _inventorySelected = -1;
+            AddFloatText(LF("mono.world.equipped", name), new Color(120, 200, 120));
+        });
     }
 
     private void TryUnequip(string slot)
@@ -3347,20 +3325,12 @@ public class WorldScreen : Screen
         };
         if (item == null) return;
 
-        if (!_player.Inventory.AddItem(item, _player))
+        string name = WorldDataService.GetItemName(item);
+        _runner.Run(_actions.UnequipAsync(slot), r =>
         {
-            AddFloatText(L("mono.world.unequip_full"), new Color(200, 80, 60));
-            return;
-        }
-
-        switch (slot)
-        {
-            case EquipmentType.Weapon:    _player.WeaponSlot    = null; break;
-            case EquipmentType.Armor:     _player.ArmorSlot     = null; break;
-            case EquipmentType.Accessory: _player.AccessorySlot = null; break;
-        }
-
-        AddFloatText(LF("mono.world.unequipped", WorldDataService.GetItemName(item)), Theme.ForegroundDim);
+            if (r.Success) AddFloatText(LF("mono.world.unequipped", name), Theme.ForegroundDim);
+            else           AddFloatText(L("mono.world.unequip_full"), new Color(200, 80, 60));
+        });
     }
 
     private void DrawInventoryOverlay(SpriteBatch sb)

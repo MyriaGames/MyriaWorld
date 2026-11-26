@@ -1,0 +1,273 @@
+using Myria.Lib.Core.Entities;
+using Myria.Lib.Core.Entities.Characters;
+using Myria.Lib.Core.Entities.Items;
+using Myria.Lib.Core.Entities.NPCs;
+using Myria.Lib.Core.Services.Builder;
+using Myria.Lib.Core.Services.Manager;
+using Myria.Lib.Core.Systems.Enums;
+using Myria.Mono.Actions;
+using Xunit;
+
+namespace Myria.Mono.Tests;
+
+/// <summary>
+/// The offline action backend (WorldScreen refactor, slice 1). Pins the server-equivalent rules
+/// it applies (NPC must be here, objectives re-verified, pay-or-nothing) and the item-reference
+/// handling that keeps offline play correct when two items share an id.
+/// Uses the real game data: smith_default sells iron_sword (350 bronze, Knight/Barbarian/Fighter).
+/// </summary>
+[Collection("GameData")]
+public class LocalGameActionsTests
+{
+    private const string Smith = "smith_default";
+    private const string Sword = "iron_sword";
+
+    private readonly Character _player = new("ActionsTest", new Stats()) { Class = CharacterClass.Knight };
+    private bool _npcHere = true;
+    private int? _room = 1;
+
+    private LocalGameActions Actions => new(_player, () => _room, _ => _npcHere);
+
+    private EquipmentItem NewSword(int upgradeLevel = 0)
+    {
+        var s = (EquipmentItem)ItemFactory.CreateItem(Sword)!;
+        s.UpgradeLevel = upgradeLevel;
+        // items.json says 1, but ItemFactory.BuildEquipment doesn't copy MaxStackSize, so
+        // equipment gets Item's default of 50 and a +3 copy merges into a +0 stack (Lib bug,
+        // reported separately). Pin the intended value so these tests model distinct copies.
+        s.MaxStackSize = 1;
+        return s;
+    }
+
+    private static T Run<T>(Task<T> t)
+    {
+        Assert.True(t.IsCompleted, "the local backend must complete synchronously");
+        return t.Result;
+    }
+
+    // ── NPC presence (every NPC service) ──────────────────────────────────────
+
+    [Fact]
+    public void NpcServices_RequireTheNpcToBeHere()
+    {
+        _npcHere = false;
+        _player.Money.TryAdd(10_000);
+        _player.Inventory.AddItem(NewSword(), _player);
+
+        Assert.Equal("npc_not_here", Run(Actions.BuyAsync(Smith, Sword, 1)).Reason);
+        Assert.Equal("npc_not_here", Run(Actions.SellAsync(Smith, new ItemRef(Sword, 0), 1)).Reason);
+        Assert.Equal("npc_not_here", Run(Actions.CraftAsync(Smith, Sword, 1)).Reason);
+        Assert.Equal("npc_not_here", Run(Actions.UpgradeAsync(Smith, new ItemRef(Sword, 0))).Reason);
+        Assert.Equal("npc_not_here", Run(Actions.ChangeClassAsync(Smith, CharacterClass.Fighter)).Reason);
+        Assert.Equal("npc_not_here", Run(Actions.SetActiveJobAsync(Smith, "blacksmith")).Reason);
+
+        Assert.Equal(10_000, _player.Money.Balance.BronzeTotal); // nothing happened
+        Assert.Single(_player.Inventory.Items);
+    }
+
+    // ── Buying ────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void Buy_PaysAndAddsTheItem()
+    {
+        _player.Money.TryAdd(1_000);
+
+        var r = Run(Actions.BuyAsync(Smith, Sword, 1));
+
+        Assert.True(r.Success);
+        Assert.Equal(350, r.TotalCost);
+        Assert.Equal(650, _player.Money.Balance.BronzeTotal);
+        Assert.Contains(_player.Inventory.Items, i => i.Id == Sword);
+    }
+
+    [Fact]
+    public void Buy_ItemTheNpcDoesNotSell_IsRefused()
+    {
+        _player.Money.TryAdd(1_000_000);
+        Assert.Equal("item_not_sold", Run(Actions.BuyAsync(Smith, "t1_healing_potion", 1)).Reason);
+        Assert.Empty(_player.Inventory.Items);
+    }
+
+    [Fact]
+    public void Buy_NotEnoughMoney_ChangesNothing()
+    {
+        _player.Money.TryAdd(100);
+        Assert.Equal("not_enough_money", Run(Actions.BuyAsync(Smith, Sword, 1)).Reason);
+        Assert.Equal(100, _player.Money.Balance.BronzeTotal);
+        Assert.Empty(_player.Inventory.Items);
+    }
+
+    [Fact]
+    public void Buy_InventoryFull_RefundsAndAddsNothing()
+    {
+        _player.Money.TryAdd(1_000);
+        while (_player.Inventory.AddItem(NewSword(), _player)) { } // fill every slot
+        int count = _player.Inventory.Items.Count;
+
+        Assert.Equal("inventory_full", Run(Actions.BuyAsync(Smith, Sword, 1)).Reason);
+        Assert.Equal(1_000, _player.Money.Balance.BronzeTotal);
+        Assert.Equal(count, _player.Inventory.Items.Count);
+    }
+
+    // ── Selling ───────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void Sell_UsesTheHintedCopy_WhenIdsAreShared()
+    {
+        var plain    = NewSword(0);
+        var upgraded = NewSword(3);
+        _player.Inventory.AddItem(plain, _player);
+        _player.Inventory.AddItem(upgraded, _player);
+        int idx = _player.Inventory.Items.IndexOf(plain);
+
+        Assert.True(Run(Actions.SellAsync(Smith, new ItemRef(Sword, idx), 1)).Success);
+
+        Assert.Same(upgraded, Assert.Single(_player.Inventory.Items)); // the +3 is kept
+    }
+
+    [Fact]
+    public void Sell_StaleHint_FallsBackToFirstItemWithTheId()
+    {
+        _player.Inventory.AddItem(NewSword(), _player);
+        Assert.True(Run(Actions.SellAsync(Smith, new ItemRef(Sword, 99), 1)).Success);
+        Assert.Empty(_player.Inventory.Items);
+    }
+
+    [Fact]
+    public void Sell_WhenPurseCannotHoldThePayment_KeepsTheItem()
+    {
+        // Lib's Npc.SellItem removed the item and silently dropped the payment in this case.
+        _player.Inventory.AddItem(NewSword(), _player);
+        _player.Money.Capacity = 0;
+
+        Assert.Equal("money_full", Run(Actions.SellAsync(Smith, new ItemRef(Sword, 0), 1)).Reason);
+        Assert.Single(_player.Inventory.Items);
+    }
+
+    [Fact]
+    public void Sell_MoreThanOwned_IsRefused()
+    {
+        _player.Inventory.AddItem(NewSword(), _player);
+        Assert.Equal("not_enough_amount", Run(Actions.SellAsync(Smith, new ItemRef(Sword, 0), 2)).Reason);
+        Assert.Equal("not_owned", Run(Actions.SellAsync(Smith, new ItemRef("no_such_item", 0), 1)).Reason);
+    }
+
+    // ── Equipment ─────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void Equip_UsesTheHintedCopy_AndReturnsTheDisplacedItem()
+    {
+        var plain    = NewSword(0);
+        var upgraded = NewSword(3);
+        _player.Inventory.AddItem(plain, _player);
+        _player.Inventory.AddItem(upgraded, _player);
+
+        Assert.True(Run(Actions.EquipAsync(new ItemRef(Sword, _player.Inventory.Items.IndexOf(upgraded)))).Success);
+        Assert.Same(upgraded, _player.WeaponSlot);
+
+        Assert.True(Run(Actions.EquipAsync(new ItemRef(Sword, _player.Inventory.Items.IndexOf(plain)))).Success);
+        Assert.Same(plain, _player.WeaponSlot);
+        Assert.Same(upgraded, Assert.Single(_player.Inventory.Items));
+    }
+
+    [Fact]
+    public void Equip_WrongClass_IsRefused()
+    {
+        _player.Class = CharacterClass.ElementalMage;
+        _player.Inventory.AddItem(NewSword(), _player);
+
+        Assert.Equal("wrong_class", Run(Actions.EquipAsync(new ItemRef(Sword, 0))).Reason);
+        Assert.Null(_player.WeaponSlot);
+    }
+
+    [Fact]
+    public void Unequip_InventoryFull_KeepsTheItemEquipped()
+    {
+        var worn = NewSword();
+        _player.WeaponSlot = worn;
+        while (_player.Inventory.AddItem(NewSword(), _player)) { }
+
+        Assert.Equal("inventory_full", Run(Actions.UnequipAsync(EquipmentType.Weapon)).Reason);
+        Assert.Same(worn, _player.WeaponSlot);
+    }
+
+    [Fact]
+    public void Unequip_MovesTheItemToTheInventory()
+    {
+        var worn = NewSword();
+        _player.WeaponSlot = worn;
+
+        Assert.True(Run(Actions.UnequipAsync(EquipmentType.Weapon)).Success);
+        Assert.Null(_player.WeaponSlot);
+        Assert.Contains(worn, _player.Inventory.Items);
+        Assert.Equal("slot_empty", Run(Actions.UnequipAsync(EquipmentType.Weapon)).Reason);
+    }
+
+    // ── Quests ────────────────────────────────────────────────────────────────
+
+    private Quest KillQuest() =>
+        QuestManager.GetAvailableForCharacter(_player).First(q => q.RequiredKills.Count > 0 && !q.IsDynamic);
+
+    [Fact]
+    public void TurnIn_UnfinishedObjectives_GrantsNothing()
+    {
+        var quest = QuestManager.StartQuest(_player, KillQuest());
+        long xp = _player.Experience;
+        long money = _player.Money.Balance.BronzeTotal;
+
+        Assert.Equal("objectives_not_met", Run(Actions.TurnInQuestAsync(quest.Id)).Reason);
+        Assert.Equal(xp, _player.Experience);
+        Assert.Equal(money, _player.Money.Balance.BronzeTotal);
+        Assert.Contains(quest, _player.ActiveQuests);
+    }
+
+    [Fact]
+    public void TurnIn_QuestNotActive_IsRefused()
+        => Assert.Equal("not_active", Run(Actions.TurnInQuestAsync(KillQuest().Id)).Reason);
+
+    [Fact]
+    public void Accept_StartsTheQuest_OnlyOnce()
+    {
+        var quest = KillQuest();
+
+        Assert.True(Run(Actions.AcceptQuestAsync(quest.Id)).Success);
+        Assert.Contains(_player.ActiveQuests, q => q.Id == quest.Id);
+
+        Assert.Equal("not_acceptable", Run(Actions.AcceptQuestAsync(quest.Id)).Reason);
+        Assert.Single(_player.ActiveQuests, q => q.Id == quest.Id);
+    }
+
+    [Fact]
+    public void Accept_GiverNotHere_IsRefused()
+    {
+        var quest = QuestManager.GetAvailableForCharacter(_player).First(q => !string.IsNullOrEmpty(q.GiverNpcId) && !q.IsDynamic);
+        _npcHere = false;
+
+        Assert.Equal("npc_not_here", Run(Actions.AcceptQuestAsync(quest.Id)).Reason);
+        Assert.Empty(_player.ActiveQuests);
+    }
+
+    // ── Misc ──────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void Gather_InAnotherRoom_IsRefused()
+    {
+        _room = 1;
+        Assert.Equal("wrong_room", Run(Actions.GatherAsync(2)).Reason);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(LocalGameActions.MaxCraftBatch + 1)]
+    public void Craft_OutOfRangeQuantity_IsRefused(int qty)
+        => Assert.Equal("invalid_quantity", Run(Actions.CraftAsync(Smith, Sword, qty)).Reason);
+
+    [Fact]
+    public void Job_OnlyTheNpcsOwnJobCanBeTaken()
+        => Assert.Equal("no_job", Run(Actions.SetActiveJobAsync(Smith, "leathersmith")).Reason);
+
+    [Fact]
+    public void ChangeClass_ToTheCurrentClass_IsRefused()
+        => Assert.Equal("same_class", Run(Actions.ChangeClassAsync(Smith, CharacterClass.Knight)).Reason);
+}
