@@ -21,6 +21,9 @@ public class AppSettings
     /// <summary>Last successfully used login name, prefilled on the login screen. Never the password.</summary>
     public string LastUsername { get; set; } = "";
 
+    /// <summary>Id of the realm last joined (SV3), preselected on the realm screen.</summary>
+    public string LastRealmId { get; set; } = "";
+
     public static readonly (int W, int H, string Label)[] Resolutions =
     {
         (1280,  720, "1280 × 720   (HD)"),

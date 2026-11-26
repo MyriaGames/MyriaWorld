@@ -87,9 +87,9 @@ public class MainMenuScreen : Screen
     {
         bool loggedIn = ServerApiService.IsLoggedIn;
         _singleCharacterBtn.Text = WorldDataService.Localize("mono.mainmenu.single_character");
-        _loginBtn.Text           = WorldDataService.Localize(loggedIn ? "mono.mainmenu.logout" : "mono.mainmenu.login");
-        _registerBtn.Text        = WorldDataService.Localize("mono.mainmenu.register");
-        _registerBtn.Enabled     = !loggedIn;
+        // Logged in, the two account buttons become "Select Realm" / "Logout".
+        _loginBtn.Text           = WorldDataService.Localize(loggedIn ? "mono.mainmenu.select_realm" : "mono.mainmenu.login");
+        _registerBtn.Text        = WorldDataService.Localize(loggedIn ? "mono.mainmenu.logout" : "mono.mainmenu.register");
         _settingsBtn.Text        = WorldDataService.Localize("mono.mainmenu.settings");
         _quitBtn.Text            = WorldDataService.Localize("mono.mainmenu.quit");
     }
@@ -142,9 +142,14 @@ public class MainMenuScreen : Screen
         // Online status (until realm selection exists, logging in only lands back here)
         if (ServerApiService.IsLoggedIn)
         {
+            int lineH = Assets.FontSmall.LineSpacing;
+            int y = _panel.Bottom - 24 - lineH * 2;
             string status = WorldDataService.LocalizeFormat("mono.mainmenu.logged_in_as", ServerApiService.LastUsername ?? "");
-            Gfx.Text(sb, Assets.FontSmall, status,
-                new Vector2(px, _panel.Bottom - 24 - Assets.FontSmall.LineSpacing), Theme.ForegroundDim);
+            Gfx.Text(sb, Assets.FontSmall, status, new Vector2(px, y), Theme.ForegroundDim);
+            if (ServerApiService.CurrentRealm is { } realm)
+                Gfx.Text(sb, Assets.FontSmall,
+                    WorldDataService.LocalizeFormat("mono.mainmenu.realm_status", realm.Name, ServerApiService.CharacterNames.Count),
+                    new Vector2(px, y + lineH), Theme.ForegroundDim);
         }
 
         sb.End();
@@ -179,14 +184,20 @@ public class MainMenuScreen : Screen
     private void OnLogin()
     {
         if (ServerApiService.IsLoggedIn)
+            ScreenManager.Instance.Navigate(new RealmSelectScreen());
+        else
+            ScreenManager.Instance.Navigate(new LoginScreen(isLogin: true));
+    }
+    private void OnRegister()
+    {
+        if (ServerApiService.IsLoggedIn)
         {
             ServerApiService.Logout();
             RefreshLabels();
             return;
         }
-        ScreenManager.Instance.Navigate(new LoginScreen(isLogin: true));
+        ScreenManager.Instance.Navigate(new LoginScreen(isLogin: false));
     }
-    private void OnRegister()  => ScreenManager.Instance.Navigate(new LoginScreen(isLogin: false));
     private void OnSettings()  => ScreenManager.Instance.Navigate(new SettingsScreen());
     private void OnQuit()      => Environment.Exit(0);
 }

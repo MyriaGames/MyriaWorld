@@ -85,22 +85,17 @@ public class ServerApiServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Login_Success_SendsBearerTokenOnLaterRequests_UntilLogout()
+    public async Task Token_IsNeverAttachedToAuthRequests_AndLogoutClearsSession()
     {
-        _handler.Respond(HttpStatusCode.OK, """{"token":"jwt-123","username":"alice"}""");
-        await ServerApiService.LoginAsync("alice", "secret");
+        await LogInAsync();
         _handler.Respond(HttpStatusCode.Unauthorized, "");
         await ServerApiService.LoginAsync("alice", "secret");
 
-        Assert.Null(_handler.Requests[0].Authorization);
-        Assert.Equal("Bearer jwt-123", _handler.Requests[1].Authorization);
+        Assert.All(_handler.Requests, r => Assert.Null(r.Authorization));
 
         ServerApiService.Logout();
         Assert.False(ServerApiService.IsLoggedIn);
         Assert.Null(ServerApiService.LastUsername);
-
-        await ServerApiService.LoginAsync("alice", "secret");
-        Assert.Null(_handler.Requests[2].Authorization);
     }
 
     [Fact]
@@ -169,32 +164,193 @@ public class ServerApiServiceTests : IDisposable
         Assert.Equal("jwt-123", ServerApiService.Token);
     }
 
+    // ── Realms (SV3) ──────────────────────────────────────────────────────────
+
+    private const string RealmDirectory = """
+        [
+          {"id":"luria",  "name":"Luria",  "url":"https://luria.example/"},
+          {"id":"xervur", "name":"Xervur", "url":"https://xervur.example"},
+          {"id":"dead",   "name":"Dead",   "url":"https://dead.example"},
+          {"id":"bad",    "name":"Bad",    "url":"not a url"},
+          {"id":"ftp",    "name":"Ftp",    "url":"ftp://ftp.example"},
+          {"id":"plain",  "name":"",       "url":"http://plain.example"}
+        ]
+        """;
+
+    [Fact]
+    public async Task GetRealms_MergesDirectoryWithEachRealmsStatus()
+    {
+        await LogInAsync();
+        _handler.Route("https://auth.example/api/realms", HttpStatusCode.OK, RealmDirectory);
+        _handler.Route("https://luria.example/api/status", HttpStatusCode.OK, """{"playerCount":42}""");
+        _handler.Route("https://xervur.example/api/status", HttpStatusCode.OK, """{"playerCount":0}""");
+        _handler.Route("https://dead.example/api/status", new HttpRequestException("refused"));
+        _handler.Route("http://plain.example/api/status", HttpStatusCode.ServiceUnavailable, "");
+
+        var realms = await ServerApiService.GetRealmsAsync();
+
+        Assert.NotNull(realms);
+        Assert.Equal(["luria", "xervur", "dead", "plain"], realms.Select(r => r.Id)); // directory order, junk URLs dropped
+
+        var luria = realms[0];
+        Assert.Equal("https://luria.example", luria.Url); // trailing slash trimmed
+        Assert.True(luria.IsOnline);
+        Assert.Equal(42, luria.PlayerCount);
+        Assert.Equal(RealmPopulation.Medium, luria.Population);
+
+        Assert.Equal(RealmPopulation.Empty, realms[1].Population);
+        Assert.Equal(RealmPopulation.Offline, realms[2].Population); // unreachable realm doesn't fail the list
+        Assert.Equal(RealmPopulation.Offline, realms[3].Population);
+        Assert.Equal("plain", realms[3].Name);                       // empty name falls back to id
+        Assert.False(realms[3].IsSecure);
+
+        // Anonymous: the token must not leak to every listed realm.
+        Assert.All(_handler.Requests, r => Assert.Null(r.Authorization));
+    }
+
+    [Fact]
+    public async Task GetRealms_DirectoryFailure_ReturnsNullNotEmpty()
+    {
+        _handler.Route("https://auth.example/api/realms", HttpStatusCode.InternalServerError, "");
+        Assert.Null(await ServerApiService.GetRealmsAsync());
+        Assert.StartsWith("HTTP 500", ServerApiService.LastError);
+
+        _handler.Route("https://auth.example/api/realms", new HttpRequestException("No such host is known."));
+        Assert.Null(await ServerApiService.GetRealmsAsync());
+        Assert.Equal("No such host is known.", ServerApiService.LastError);
+    }
+
+    [Fact]
+    public async Task GetRealms_EmptyDirectory_IsEmptyList()
+    {
+        _handler.Route("https://auth.example/api/realms", HttpStatusCode.OK, "[]");
+        Assert.Empty((await ServerApiService.GetRealmsAsync())!);
+    }
+
+    [Theory]
+    [InlineData(0,   false, RealmPopulation.Offline)]
+    [InlineData(0,   true,  RealmPopulation.Empty)]
+    [InlineData(1,   true,  RealmPopulation.Low)]
+    [InlineData(20,  true,  RealmPopulation.Low)]
+    [InlineData(21,  true,  RealmPopulation.Medium)]
+    [InlineData(100, true,  RealmPopulation.Medium)]
+    [InlineData(101, true,  RealmPopulation.High)]
+    public void Population_UsesWpfBuckets(int players, bool online, RealmPopulation expected)
+        => Assert.Equal(expected, new RealmInfo("r", "R", "https://r.example", online, players).Population);
+
+    [Theory]
+    [InlineData("https://realm.example", true)]
+    [InlineData("http://localhost:5001", true)]
+    [InlineData("http://127.0.0.1:5001", true)]
+    [InlineData("http://realm.example", false)]
+    [InlineData("not a url", false)]
+    public void IsSafeForToken(string url, bool expected)
+        => Assert.Equal(expected, ServerApiService.IsSafeForToken(url));
+
+    [Fact]
+    public async Task JoinRealm_Success_SendsTokenToThatRealmOnly_AndStoresCharacters()
+    {
+        await LogInAsync();
+        _handler.Route("https://luria.example/api/characters", HttpStatusCode.OK, """["Aria","Borin"]""");
+        var luria = new RealmInfo("luria", "Luria", "https://luria.example", true, 3);
+
+        Assert.Equal(RealmJoinResult.Success, await ServerApiService.JoinRealmAsync(luria));
+
+        var req = _handler.Requests.Last();
+        Assert.Equal("https://luria.example/api/characters", req.Uri);
+        Assert.Equal("Bearer jwt-123", req.Authorization);
+        Assert.Equal(luria, ServerApiService.CurrentRealm);
+        Assert.Equal(["Aria", "Borin"], ServerApiService.CharacterNames);
+    }
+
+    [Fact]
+    public async Task JoinRealm_InsecureRemoteRealm_IsRefusedWithoutSendingAnything()
+    {
+        await LogInAsync();
+        int before = _handler.Requests.Count;
+
+        var result = await ServerApiService.JoinRealmAsync(new RealmInfo("p", "Plain", "http://realm.example", true, 0));
+
+        Assert.Equal(RealmJoinResult.Insecure, result);
+        Assert.Equal(before, _handler.Requests.Count);
+        Assert.Null(ServerApiService.CurrentRealm);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, RealmJoinResult.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden, RealmJoinResult.Unauthorized)]
+    [InlineData(HttpStatusCode.InternalServerError, RealmJoinResult.ServerError)]
+    public async Task JoinRealm_Failure_KeepsPreviousRealm(HttpStatusCode status, RealmJoinResult expected)
+    {
+        await LogInAsync();
+        var luria = new RealmInfo("luria", "Luria", "https://luria.example", true, 3);
+        _handler.Route("https://luria.example/api/characters", HttpStatusCode.OK, """["Aria"]""");
+        await ServerApiService.JoinRealmAsync(luria);
+
+        _handler.Route("https://xervur.example/api/characters", status, "");
+        var result = await ServerApiService.JoinRealmAsync(new RealmInfo("xervur", "Xervur", "https://xervur.example", true, 3));
+
+        Assert.Equal(expected, result);
+        Assert.Equal(luria, ServerApiService.CurrentRealm);
+        Assert.Equal(["Aria"], ServerApiService.CharacterNames);
+    }
+
+    [Fact]
+    public async Task JoinRealm_NotLoggedIn_IsUnauthorized()
+        => Assert.Equal(RealmJoinResult.Unauthorized,
+            await ServerApiService.JoinRealmAsync(new RealmInfo("l", "L", "https://l.example", true, 0)));
+
+    [Fact]
+    public async Task LoggingOutOrInAgain_ForgetsTheJoinedRealm()
+    {
+        await LogInAsync();
+        _handler.Route("https://luria.example/api/characters", HttpStatusCode.OK, """["Aria"]""");
+        await ServerApiService.JoinRealmAsync(new RealmInfo("luria", "Luria", "https://luria.example", true, 3));
+
+        await LogInAsync();
+        Assert.Null(ServerApiService.CurrentRealm);
+        Assert.Empty(ServerApiService.CharacterNames);
+    }
+
+    private async Task LogInAsync()
+    {
+        _handler.Route("https://auth.example/api/auth/login", HttpStatusCode.OK, """{"token":"jwt-123","username":"alice"}""");
+        Assert.Equal(AuthResult.Success, await ServerApiService.LoginAsync("alice", "secret"));
+    }
+
     // ── Stub transport ────────────────────────────────────────────────────────
 
     private sealed record CapturedRequest(HttpMethod Method, string Uri, string Body, string? Authorization);
 
+    /// <summary>Answers per exact URL via <see cref="Route"/>, otherwise with the
+    /// <see cref="Respond"/>/<see cref="Throw"/> default.</summary>
     private sealed class StubHandler : HttpMessageHandler
     {
         private HttpStatusCode _status = HttpStatusCode.OK;
         private string _body = "";
         private Exception? _throw;
+        private readonly Dictionary<string, (HttpStatusCode Status, string Body, Exception? Throw)> _routes = new();
 
         public List<CapturedRequest> Requests { get; } = new();
 
         public void Respond(HttpStatusCode status, string body) { _status = status; _body = body; _throw = null; }
         public void Throw(Exception ex) => _throw = ex;
+        public void Route(string url, HttpStatusCode status, string body) => _routes[url] = (status, body, null);
+        public void Route(string url, Exception ex) => _routes[url] = (default, "", ex);
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
+            string url = request.RequestUri!.ToString();
             string body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct);
-            Requests.Add(new CapturedRequest(request.Method, request.RequestUri!.ToString(), body,
-                request.Headers.Authorization?.ToString()));
+            lock (Requests)
+                Requests.Add(new CapturedRequest(request.Method, url, body, request.Headers.Authorization?.ToString()));
 
-            if (_throw is not null) throw _throw;
-            return new HttpResponseMessage(_status)
+            var (status, respBody, ex) = _routes.TryGetValue(url, out var route) ? route : (_status, _body, _throw);
+            if (ex is not null) throw ex;
+            return new HttpResponseMessage(status)
             {
-                Content = new StringContent(_body, Encoding.UTF8, "application/json"),
-                ReasonPhrase = _status.ToString(),
+                Content = new StringContent(respBody, Encoding.UTF8, "application/json"),
+                ReasonPhrase = status.ToString(),
             };
         }
     }

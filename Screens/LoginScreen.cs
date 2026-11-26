@@ -11,8 +11,8 @@ namespace Myria.Mono.Screens;
 /// Serves as both the Login and Register screens — same layout, different title/actions.
 /// SV2: talks to the auth server through <see cref="ServerApiService"/>. The request runs as a
 /// Task polled from <see cref="Update"/> so every state change happens on the game thread.
-/// On success the server address and username are remembered and the player returns to the
-/// main menu, which then shows the logged-in state (realm selection is SV3).
+/// On success the server address and username are remembered and the screen is replaced by
+/// <see cref="RealmSelectScreen"/> (SV3).
 /// </summary>
 public partial class LoginScreen : Screen
 {
@@ -51,9 +51,11 @@ public partial class LoginScreen : Screen
     // Decorative element positions
     private Vector2 _dotPos, _titlePos, _dividerPos;
 
-    public LoginScreen(bool isLogin)
+    /// <param name="notice">Optional message shown on open, e.g. why the player was sent back here.</param>
+    public LoginScreen(bool isLogin, string? notice = null)
     {
-        _isLogin = isLogin;
+        _isLogin    = isLogin;
+        _generalMsg = notice ?? "";
     }
 
     public override void LoadContent()
@@ -315,7 +317,8 @@ public partial class LoginScreen : Screen
             catch (Exception ex) { CrashLogService.Write("LoginScreen: saving settings", ex); }
 
             _tbPassword.Text = "";
-            ScreenManager.Instance.GoBack();
+            // Replace (not push) so Back on the realm screen returns to the main menu.
+            ScreenManager.Instance.NavigateReplace(new RealmSelectScreen());
             return;
         }
 

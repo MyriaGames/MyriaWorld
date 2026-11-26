@@ -7,6 +7,34 @@ using Myria.Lib.Core.Utils;
 
 namespace Myria.Mono.Services;
 
+public enum RealmJoinResult
+{
+    Success,
+    /// <summary>The realm rejected the token (expired, or the realm doesn't trust this auth server).</summary>
+    Unauthorized,
+    /// <summary>Refused client-side: the realm is plain HTTP on a remote host, so the token would travel unencrypted.</summary>
+    Insecure,
+    ServerError,
+}
+
+/// <summary>One entry of the auth server's realm directory plus that realm's own live status.</summary>
+public sealed record RealmInfo(string Id, string Name, string Url, bool IsOnline, int PlayerCount)
+{
+    /// <summary>Same buckets as Wpf's LobbyInfo.PopulationLabel.</summary>
+    public RealmPopulation Population => !IsOnline ? RealmPopulation.Offline : PlayerCount switch
+    {
+        0      => RealmPopulation.Empty,
+        <= 20  => RealmPopulation.Low,
+        <= 100 => RealmPopulation.Medium,
+        _      => RealmPopulation.High,
+    };
+
+    /// <summary>False for plain-HTTP realms on another machine: joining would send the bearer token in clear text.</summary>
+    public bool IsSecure => ServerApiService.IsSafeForToken(Url);
+}
+
+public enum RealmPopulation { Offline, Empty, Low, Medium, High }
+
 public enum AuthResult
 {
     Success,
@@ -19,9 +47,9 @@ public enum AuthResult
 }
 
 /// <summary>
-/// SV1 — REST client for the shared Myria auth server (login / register), ported from
-/// Myria.Wpf's ServerApiService. Only the auth surface lives here for now; realm listing,
-/// character persistence and the SignalR hub (SV3–SV5) build on top of <see cref="Token"/>
+/// REST client for the shared Myria auth server (SV1: login / register) and realm discovery
+/// and selection (SV3), ported from Myria.Wpf's ServerApiService. Character persistence and
+/// the SignalR hub (SV4/SV5) build on top of <see cref="Token"/>, <see cref="CurrentRealm"/>
 /// and <see cref="CreateHttpMessageHandler"/>.
 ///
 /// Threading: the async methods complete on thread-pool threads (MonoGame has no
@@ -46,6 +74,13 @@ public static class ServerApiService
     public static string? LastError    { get; private set; }
 
     public static bool IsLoggedIn => Token is not null;
+
+    /// <summary>SV3 — the realm joined via <see cref="JoinRealmAsync"/>; null until then and after logout.</summary>
+    public static RealmInfo? CurrentRealm { get; private set; }
+    /// <summary>The account's character names on <see cref="CurrentRealm"/>, as of joining it.</summary>
+    public static IReadOnlyList<string> CharacterNames { get; private set; } = [];
+
+    private static readonly TimeSpan RealmStatusTimeout = TimeSpan.FromSeconds(3);
 
     private static HttpClient _http = CreateClient(CreateHttpMessageHandler());
     private static readonly JsonSerializerOptions _jsonOpts = new() { PropertyNameCaseInsensitive = true };
@@ -77,10 +112,7 @@ public static class ServerApiService
         string.IsNullOrWhiteSpace(address) ? DefaultAuthBaseUrl : NormalizeAddress(address);
 
     /// <summary>True if <paramref name="address"/> resolves to a usable absolute http(s) URL.</summary>
-    public static bool IsValidAddress(string? address) =>
-        Uri.TryCreate(ResolveAuthBaseUrl(address), UriKind.Absolute, out var uri) &&
-        (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) &&
-        uri.Host.Length > 0;
+    public static bool IsValidAddress(string? address) => IsHttpUrl(ResolveAuthBaseUrl(address));
 
     // ── Certificate trust ─────────────────────────────────────────────────────
 
@@ -107,9 +139,17 @@ public static class ServerApiService
     internal static void UseHandlerForTests(HttpMessageHandler handler)
     {
         _http = CreateClient(handler);
-        Token = null;
-        LastUsername = null;
+        SetToken(null);
         LastError = null;
+    }
+
+    /// <summary>https anywhere, or http only to this machine. The bearer token is only ever
+    /// attached to requests for URLs that pass this.</summary>
+    public static bool IsSafeForToken(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
+        if (uri.Scheme == Uri.UriSchemeHttps) return true;
+        return uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback;
     }
 
     // ── Auth ──────────────────────────────────────────────────────────────────
@@ -120,8 +160,106 @@ public static class ServerApiService
     public static Task<AuthResult> RegisterAsync(string username, string password) =>
         AuthenticateAsync("register", username, password);
 
-    /// <summary>Forgets the token locally (JWTs are stateless; there is no server-side logout).</summary>
+    /// <summary>Forgets the token and joined realm locally (JWTs are stateless; there is no server-side logout).</summary>
     public static void Logout() => SetToken(null);
+
+    // ── Realms (SV3) ──────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The auth server's realm directory, each entry enriched with that realm's own
+    /// <c>/api/status</c> (polled concurrently, <see cref="RealmStatusTimeout"/> each — one dead
+    /// realm shows as offline without stalling the rest). Returns null if the directory itself
+    /// couldn't be fetched (see <see cref="LastError"/>), so callers can tell that apart from a
+    /// server that genuinely lists no realms. Directory entries without a usable http(s) URL
+    /// are dropped. Status requests are anonymous: the token never goes to a realm the player
+    /// hasn't chosen to join.
+    /// </summary>
+    public static async Task<List<RealmInfo>?> GetRealmsAsync()
+    {
+        LastError = null;
+        List<RealmDto> directory;
+        try
+        {
+            using var resp = await _http.GetAsync($"{AuthBaseUrl}/api/realms").ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+            {
+                LastError = $"HTTP {(int)resp.StatusCode} {resp.ReasonPhrase}";
+                return null;
+            }
+            directory = await resp.Content.ReadFromJsonAsync<List<RealmDto>>(_jsonOpts).ConfigureAwait(false) ?? [];
+        }
+        catch (Exception ex)
+        {
+            LastError = ex is TaskCanceledException ? "The server did not respond in time." : ex.Message;
+            return null;
+        }
+
+        var usable = directory
+            .Where(r => !string.IsNullOrWhiteSpace(r.Id) && IsHttpUrl(r.Url))
+            .Select(r => r with { Url = r.Url.TrimEnd('/'), Name = string.IsNullOrWhiteSpace(r.Name) ? r.Id : r.Name });
+
+        return (await Task.WhenAll(usable.Select(GetRealmStatusAsync)).ConfigureAwait(false)).ToList();
+    }
+
+    private static async Task<RealmInfo> GetRealmStatusAsync(RealmDto realm)
+    {
+        try
+        {
+            using var cts = new CancellationTokenSource(RealmStatusTimeout);
+            using var resp = await _http.GetAsync($"{realm.Url}/api/status", cts.Token).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+                return new RealmInfo(realm.Id, realm.Name, realm.Url, IsOnline: false, PlayerCount: 0);
+
+            var status = await resp.Content.ReadFromJsonAsync<StatusDto>(_jsonOpts, cts.Token).ConfigureAwait(false);
+            return new RealmInfo(realm.Id, realm.Name, realm.Url, IsOnline: true, Math.Max(0, status?.PlayerCount ?? 0));
+        }
+        catch
+        {
+            return new RealmInfo(realm.Id, realm.Name, realm.Url, IsOnline: false, PlayerCount: 0);
+        }
+    }
+
+    /// <summary>
+    /// Selects <paramref name="realm"/> by fetching the account's character names from it — the
+    /// first authenticated realm call, so it also proves the realm accepts this token. Only on
+    /// success are <see cref="CurrentRealm"/>/<see cref="CharacterNames"/> replaced; a failed
+    /// join leaves any previously joined realm in place.
+    /// </summary>
+    public static async Task<RealmJoinResult> JoinRealmAsync(RealmInfo realm)
+    {
+        LastError = null;
+        if (Token is null) { LastError = "Not logged in."; return RealmJoinResult.Unauthorized; }
+        if (!IsSafeForToken(realm.Url)) return RealmJoinResult.Insecure;
+
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"{realm.Url}/api/characters");
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+            using var resp = await _http.SendAsync(req).ConfigureAwait(false);
+
+            if (resp.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                return RealmJoinResult.Unauthorized;
+            if (!resp.IsSuccessStatusCode)
+            {
+                ServerError(resp, (await ReadErrorAsync(resp).ConfigureAwait(false)).Message);
+                return RealmJoinResult.ServerError;
+            }
+
+            var names = await resp.Content.ReadFromJsonAsync<List<string>>(_jsonOpts).ConfigureAwait(false) ?? [];
+            CharacterNames = names.Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
+            CurrentRealm = realm;
+            return RealmJoinResult.Success;
+        }
+        catch (Exception ex)
+        {
+            LastError = ex is TaskCanceledException ? "The realm did not respond in time." : ex.Message;
+            return RealmJoinResult.ServerError;
+        }
+    }
+
+    private static bool IsHttpUrl(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+        (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) && uri.Host.Length > 0;
 
     private static async Task<AuthResult> AuthenticateAsync(string endpoint, string username, string password)
     {
@@ -205,14 +343,19 @@ public static class ServerApiService
         }
     }
 
+    // The token is deliberately NOT put on _http.DefaultRequestHeaders (Wpf does): that would
+    // also send it on anonymous calls, e.g. every listed realm's /api/status. Authenticated
+    // calls attach it per request, and only to URLs passing IsSafeForToken.
     private static void SetToken(string? token, string? username = null)
     {
         Token = token;
         LastUsername = token is null ? null : username;
-        _http.DefaultRequestHeaders.Authorization = token is not null
-            ? new AuthenticationHeaderValue("Bearer", token)
-            : null;
+        // A realm session belongs to the token it was joined with.
+        CurrentRealm = null;
+        CharacterNames = [];
     }
 
     private sealed record AuthResponse(string Token, string Username, DateTime ExpiresAt);
+    private sealed record RealmDto(string Id, string Name, string Url);
+    private sealed record StatusDto(int PlayerCount);
 }
