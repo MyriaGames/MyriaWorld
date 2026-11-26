@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
@@ -6,21 +7,45 @@ using Myria.Mono.UI;
 
 namespace Myria.Mono.Screens;
 
-/// <summary>Serves as both the Login and Register screens — same layout, different title/actions.</summary>
-public class LoginScreen : Screen
+/// <summary>
+/// Serves as both the Login and Register screens — same layout, different title/actions.
+/// SV2: talks to the auth server through <see cref="ServerApiService"/>. The request runs as a
+/// Task polled from <see cref="Update"/> so every state change happens on the game thread.
+/// On success the server address and username are remembered and the player returns to the
+/// main menu, which then shows the logged-in state (realm selection is SV3).
+/// </summary>
+public partial class LoginScreen : Screen
 {
+    // Mirrors Myria.Server.Auth's RegisterRequest validation so obvious mistakes are reported
+    // instantly instead of after a round trip. The server stays authoritative.
+    private const int UsernameMin = 3, UsernameMax = 50;
+    private const int PasswordMin = 8, PasswordMax = 128;
+    [GeneratedRegex(@"^[\p{L}\p{N}_-]+$")]
+    private static partial Regex UsernamePattern();
+
+    private const int MessageLines = 3;
+
     private readonly bool _isLogin;
 
     private Rectangle _panel;
+    private UiTextBox _tbServer   = null!;
     private UiTextBox _tbUsername = null!;
     private UiTextBox _tbPassword = null!;
     private UiButton  _btnAction  = null!;
     private UiButton  _btnCancel  = null!;
+    private UiTextBox[] _fields   = [];
 
+    private string _serverMsg   = "";
     private string _usernameMsg = "";
     private string _passwordMsg = "";
     private string _generalMsg  = "";
+    private string _detailMsg   = "";
 
+    private Task<AuthResult>? _pending;
+    private string _pendingServer = "";
+    private string _pendingUser   = "";
+
+    private KeyboardState _prevKb;
     private int _sw, _sh;
 
     // Decorative element positions
@@ -37,12 +62,12 @@ public class LoginScreen : Screen
         _sw = vp.Width;
         _sh = vp.Height;
 
-        const int panelW  = 320;
+        const int panelW  = 360;
         const int padding = 24;
 
         int panelH  = EstimatePanelHeight();
         int panelX  = (_sw - panelW) / 2;
-        int panelY  = (_sh - panelH) / 2;
+        int panelY  = Math.Max(8, (_sh - panelH) / 2);
         _panel = new Rectangle(panelX, panelY, panelW, panelH);
 
         int px = panelX + padding;
@@ -60,33 +85,60 @@ public class LoginScreen : Screen
 
         int y = divY + 24;
 
-        const int fieldH  = 42;
+        const int fieldH   = 42;
         const int labelGap = 6;
         const int msgH     = 18;
         const int fieldGap = 8;
 
+        // Server field (optional — empty means the official server)
+        y += Assets.FontNormal.LineSpacing + labelGap;
+        _tbServer = new UiTextBox(new Rectangle(px, y, pw, fieldH), Assets.FontNormal)
+        {
+            Placeholder = L("mono.login.server_placeholder"),
+            MaxLength   = 256,
+            Text        = SettingsService.Current.ServerAddress ?? "",
+        };
+        y += fieldH + fieldGap + msgH + 12;
+
         // Username field
         y += Assets.FontNormal.LineSpacing + labelGap;
-        _tbUsername = new UiTextBox(new Rectangle(px, y, pw, fieldH), Assets.FontNormal);
+        _tbUsername = new UiTextBox(new Rectangle(px, y, pw, fieldH), Assets.FontNormal)
+        {
+            MaxLength = UsernameMax,
+            Text      = SettingsService.Current.LastUsername ?? "",
+        };
         y += fieldH + fieldGap + msgH + 12;
 
         // Password field
         y += Assets.FontNormal.LineSpacing + labelGap;
-        _tbPassword = new UiTextBox(new Rectangle(px, y, pw, fieldH), Assets.FontNormal) { IsPassword = true };
-        y += fieldH + fieldGap + msgH + 18;
+        _tbPassword = new UiTextBox(new Rectangle(px, y, pw, fieldH), Assets.FontNormal)
+        {
+            IsPassword = true,
+            MaxLength  = PasswordMax,
+        };
+        y += fieldH + fieldGap;
 
-        // Action buttons
+        // General message block (server responses), then the buttons
+        y += Assets.FontSmall.LineSpacing * MessageLines + 12;
+
         const int btnH    = 42;
         const int btnGap  = 12;
         int halfW = (pw - btnGap) / 2;
 
-        string actionLabel = L(_isLogin ? "mono.mainmenu.login" : "mono.mainmenu.register");
-        _btnAction = new UiButton(
-            new Rectangle(px, y, halfW, btnH),
-            actionLabel, Assets.FontNormal, OnAction);
-        _btnCancel = new UiButton(
-            new Rectangle(px + halfW + btnGap, y, halfW, btnH),
+        _btnAction = new UiButton(new Rectangle(px, y, halfW, btnH), ActionLabel(), Assets.FontNormal, OnAction);
+        _btnCancel = new UiButton(new Rectangle(px + halfW + btnGap, y, halfW, btnH),
             L("mono.common.cancel"), Assets.FontNormal, OnCancel);
+
+        _fields = [_tbServer, _tbUsername, _tbPassword];
+        // Returning players only need to type the password.
+        (_tbUsername.Text.Length > 0 ? _tbPassword : _tbUsername).Focused = true;
+    }
+
+    public override void OnEnter()
+    {
+        Game1.Instance.IsMouseVisible = true;
+        // Swallow keys still held from the previous screen (e.g. Enter on the main menu).
+        _prevKb = Keyboard.GetState();
     }
 
     private static int EstimatePanelHeight()
@@ -94,20 +146,55 @@ public class LoginScreen : Screen
         const int padding  = 24;
         const int titleH   = 30;
         const int dividerH = 24;
-        const int sectionH = 18 + 6 + 42 + 8 + 18 + 12; // label + gap + field + gap + msg + margin
+        int sectionH = Assets.FontNormal.LineSpacing + 6 + 42 + 8 + 18 + 12; // label + gap + field + gap + msg + margin
+        int lastSectionH = Assets.FontNormal.LineSpacing + 6 + 42 + 8;
+        int messageH = Assets.FontSmall.LineSpacing * MessageLines + 12;
         const int buttonsH = 42;
-        return padding + titleH + dividerH + sectionH * 2 + buttonsH + padding;
+        return padding + titleH + dividerH + sectionH * 2 + lastSectionH + messageH + buttonsH + padding;
     }
 
     public override void Update(GameTime gt)
     {
-        _tbUsername.Update(gt);
-        _tbPassword.Update(gt);
+        var kb = Keyboard.GetState();
+
+        if (_pending is { IsCompleted: true })
+        {
+            // AuthenticateAsync catches everything, so this never throws.
+            var result = _pending.GetAwaiter().GetResult();
+            _pending = null;
+            OnResult(result);
+        }
+
+        bool busy = _pending is not null;
+        foreach (var f in _fields) f.Enabled = !busy;
+        _btnAction.Enabled = !busy;
+        _btnCancel.Enabled = !busy;
+
+        foreach (var f in _fields) f.Update(gt);
         _btnAction.Update();
         _btnCancel.Update();
 
-        var kb = Keyboard.GetState();
-        if (kb.IsKeyDown(Keys.Escape)) OnCancel();
+        if (!busy)
+        {
+            if (Pressed(kb, Keys.Tab))
+                CycleFocus(kb.IsKeyDown(Keys.LeftShift) || kb.IsKeyDown(Keys.RightShift) ? -1 : 1);
+            if (Pressed(kb, Keys.Enter))
+                OnAction();
+            if (Pressed(kb, Keys.Escape))
+                OnCancel();
+        }
+
+        _prevKb = kb;
+    }
+
+    private bool Pressed(KeyboardState kb, Keys key) => kb.IsKeyDown(key) && !_prevKb.IsKeyDown(key);
+
+    private void CycleFocus(int dir)
+    {
+        int idx = Array.FindIndex(_fields, f => f.Focused);
+        int next = idx < 0 ? 0 : (idx + dir + _fields.Length) % _fields.Length;
+        foreach (var f in _fields) f.Focused = false;
+        _fields[next].Focused = true;
     }
 
     public override void Draw(SpriteBatch sb)
@@ -142,23 +229,26 @@ public class LoginScreen : Screen
         Gfx.Rect(sb, px, dy, pr - px, 1, Theme.Gold * 0.65f);
         Gfx.Diamond(sb, new Vector2((_panel.X + _panel.Right) / 2f, dy), 8, Theme.GoldSoft);
 
-        // Username section
-        int labelY = _tbUsername.Bounds.Y - Assets.FontNormal.LineSpacing - 6;
-        Gfx.Text(sb, Assets.FontNormal, L("mono.login.username"), new Vector2(px, labelY), Theme.Foreground);
-        _tbUsername.Draw(sb);
-        if (_usernameMsg.Length > 0)
-            Gfx.Text(sb, Assets.FontSmall, _usernameMsg, new Vector2(px, _tbUsername.Bounds.Bottom + 4), Theme.Error);
+        DrawField(sb, _tbServer,   L("mono.login.server"),   _serverMsg);
+        DrawField(sb, _tbUsername, L("mono.login.username"), _usernameMsg);
+        DrawField(sb, _tbPassword, L("mono.login.password"), _passwordMsg);
 
-        // Password section
-        labelY = _tbPassword.Bounds.Y - Assets.FontNormal.LineSpacing - 6;
-        Gfx.Text(sb, Assets.FontNormal, L("mono.login.password"), new Vector2(px, labelY), Theme.Foreground);
-        _tbPassword.Draw(sb);
-        if (_passwordMsg.Length > 0)
-            Gfx.Text(sb, Assets.FontSmall, _passwordMsg, new Vector2(px, _tbPassword.Bounds.Bottom + 4), Theme.Error);
-
-        // General message (above buttons)
-        if (_generalMsg.Length > 0)
-            Gfx.Text(sb, Assets.FontSmall, _generalMsg, new Vector2(px, _btnAction.Bounds.Y - 20), Theme.Error);
+        // General message block between the password field and the buttons
+        int msgTop = _tbPassword.Bounds.Bottom + 10;
+        if (_pending is not null)
+        {
+            Gfx.Text(sb, Assets.FontSmall, L("mono.login.connecting"), new Vector2(px, msgTop), Theme.GoldSoft);
+        }
+        else
+        {
+            var lines = Wrap(_generalMsg, pr - px, Assets.FontSmall).ToList();
+            if (_detailMsg.Length > 0)
+                lines.AddRange(Wrap(_detailMsg, pr - px, Assets.FontSmall));
+            for (int i = 0; i < Math.Min(lines.Count, MessageLines); i++)
+                Gfx.Text(sb, Assets.FontSmall, lines[i],
+                    new Vector2(px, msgTop + i * Assets.FontSmall.LineSpacing),
+                    i == 0 || _detailMsg.Length == 0 ? Theme.Error : Theme.ForegroundDim);
+        }
 
         _btnAction.Draw(sb);
         _btnCancel.Draw(sb);
@@ -166,42 +256,137 @@ public class LoginScreen : Screen
         sb.End();
     }
 
+    private static void DrawField(SpriteBatch sb, UiTextBox box, string label, string error)
+    {
+        int px = box.Bounds.X;
+        int labelY = box.Bounds.Y - Assets.FontNormal.LineSpacing - 6;
+        Gfx.Text(sb, Assets.FontNormal, label, new Vector2(px, labelY), Theme.Foreground);
+        box.Draw(sb);
+        if (error.Length > 0)
+            Gfx.Text(sb, Assets.FontSmall, error, new Vector2(px, box.Bounds.Bottom + 4), Theme.Error);
+    }
+
     public override void OnTextInput(char c)
     {
-        _tbUsername.OnTextInput(c);
-        _tbPassword.OnTextInput(c);
+        if (_pending is not null) return;
+        foreach (var f in _fields) f.OnTextInput(c);
     }
+
+    // ── Actions ───────────────────────────────────────────────────────────────
 
     private void OnAction()
     {
-        _usernameMsg = "";
-        _passwordMsg = "";
-        _generalMsg  = "";
+        if (_pending is not null) return;
 
-        if (_tbUsername.Text.Trim().Length == 0) { _usernameMsg = L("mono.login.username_required"); return; }
-        if (_tbPassword.Text.Length == 0)        { _passwordMsg = L("mono.login.password_required");  return; }
+        _serverMsg = _usernameMsg = _passwordMsg = _generalMsg = _detailMsg = "";
 
-        if (_isLogin)
-            HandleLogin();
-        else
-            HandleRegister();
+        string server   = _tbServer.Text.Trim();
+        string username = _tbUsername.Text.Trim();
+        string password = _tbPassword.Text;
+
+        if (!ServerApiService.IsValidAddress(server)) { _serverMsg = L("mono.login.server_invalid"); return; }
+        if (username.Length == 0) { _usernameMsg = L("mono.login.username_required"); return; }
+        if (password.Length == 0) { _passwordMsg = L("mono.login.password_required"); return; }
+
+        if (!_isLogin)
+        {
+            if (username.Length < UsernameMin || !UsernamePattern().IsMatch(username))
+            { _usernameMsg = L("mono.login.username_rules"); return; }
+            if (password.Length < PasswordMin)
+            { _passwordMsg = L("mono.login.password_rules"); return; }
+        }
+
+        ServerApiService.AuthBaseUrl = ServerApiService.ResolveAuthBaseUrl(server);
+        _pendingServer = server;
+        _pendingUser   = username;
+        _pending = _isLogin
+            ? ServerApiService.LoginAsync(username, password)
+            : ServerApiService.RegisterAsync(username, password);
     }
 
-    private void HandleLogin()
+    private void OnResult(AuthResult result)
     {
-        // TODO: call ServerApiService.LoginAsync then navigate to character selection
-        _generalMsg = L("mono.login.login_not_implemented");
+        if (result == AuthResult.Success)
+        {
+            SettingsService.Current.ServerAddress = _pendingServer;
+            SettingsService.Current.LastUsername  = ServerApiService.LastUsername ?? _pendingUser;
+            try { SettingsService.Save(); }
+            // Login itself succeeded; failing to remember the address is not worth blocking on.
+            catch (Exception ex) { CrashLogService.Write("LoginScreen: saving settings", ex); }
+
+            _tbPassword.Text = "";
+            ScreenManager.Instance.GoBack();
+            return;
+        }
+
+        // A failed attempt must not leave later requests pointed at an address that was never
+        // confirmed to work — fall back to the last one that did.
+        ServerApiService.AuthBaseUrl = ServerApiService.ResolveAuthBaseUrl(SettingsService.Current.ServerAddress);
+
+        string server = ServerApiService.LastError ?? "";
+        switch (result)
+        {
+            case AuthResult.InvalidCredentials:
+                _generalMsg = L("mono.login.invalid_credentials");
+                _tbPassword.Text = "";
+                FocusOnly(_tbPassword);
+                break;
+            case AuthResult.Conflict:
+                _usernameMsg = L("mono.login.username_taken");
+                FocusOnly(_tbUsername);
+                break;
+            case AuthResult.ValidationError:
+                // The server's own message is the useful part here (e.g. which rule failed).
+                _generalMsg = server.Length > 0 ? server : L("mono.login.validation_failed");
+                break;
+            case AuthResult.PasswordChangeRequired:
+                _generalMsg = L("mono.login.password_change_required");
+                break;
+            case AuthResult.TooManyAttempts:
+                _generalMsg = L("mono.login.too_many_attempts");
+                break;
+            default:
+                _generalMsg = L("mono.login.server_unreachable");
+                _detailMsg  = server;
+                break;
+        }
     }
 
-    private void HandleRegister()
+    private void FocusOnly(UiTextBox box)
     {
-        // TODO: call ServerApiService.RegisterAsync then navigate to login
-        _generalMsg = L("mono.login.register_not_implemented");
+        foreach (var f in _fields) f.Focused = false;
+        box.Focused = true;
     }
+
+    private void OnCancel()
+    {
+        if (_pending is not null) return;
+        ScreenManager.Instance.GoBack();
+    }
+
+    private string ActionLabel() => L(_isLogin ? "mono.mainmenu.login" : "mono.mainmenu.register");
 
     private static string L(string key) => WorldDataService.Localize(key);
 
-    private void OnCancel() => ScreenManager.Instance.GoBack();
+    private static IEnumerable<string> Wrap(string text, int maxPx, SpriteFont font)
+    {
+        if (string.IsNullOrEmpty(text)) yield break;
+        foreach (var paragraph in Assets.SafeString(text).Split('\n'))
+        {
+            string line = "";
+            foreach (var word in paragraph.Split(' '))
+            {
+                string candidate = line.Length == 0 ? word : line + " " + word;
+                if (line.Length > 0 && font.MeasureString(candidate).X > maxPx)
+                {
+                    yield return line;
+                    line = word;
+                }
+                else line = candidate;
+            }
+            if (line.Length > 0) yield return line;
+        }
+    }
 
     private static void DrawEllipseArc(SpriteBatch sb, int cx, int cy, int rx, int ry, Color c, Rectangle clip)
     {

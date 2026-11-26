@@ -13,6 +13,14 @@ public class AppSettings
     public float MasterVolume { get; set; } = 1f;
     public bool  Muted        { get; set; } = false;
 
+    /// <summary>Auth server address as the player typed it on the login screen. Empty = the
+    /// official server (ServerApiService.DefaultAuthBaseUrl). Resolved via
+    /// ServerApiService.ResolveAuthBaseUrl.</summary>
+    public string ServerAddress { get; set; } = "";
+
+    /// <summary>Last successfully used login name, prefilled on the login screen. Never the password.</summary>
+    public string LastUsername { get; set; } = "";
+
     public static readonly (int W, int H, string Label)[] Resolutions =
     {
         (1280,  720, "1280 × 720   (HD)"),

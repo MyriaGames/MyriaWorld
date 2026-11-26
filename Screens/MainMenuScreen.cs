@@ -85,9 +85,11 @@ public class MainMenuScreen : Screen
     // language change made in SettingsScreen is reflected when navigating back here.
     private void RefreshLabels()
     {
+        bool loggedIn = ServerApiService.IsLoggedIn;
         _singleCharacterBtn.Text = WorldDataService.Localize("mono.mainmenu.single_character");
-        _loginBtn.Text           = WorldDataService.Localize("mono.mainmenu.login");
+        _loginBtn.Text           = WorldDataService.Localize(loggedIn ? "mono.mainmenu.logout" : "mono.mainmenu.login");
         _registerBtn.Text        = WorldDataService.Localize("mono.mainmenu.register");
+        _registerBtn.Enabled     = !loggedIn;
         _settingsBtn.Text        = WorldDataService.Localize("mono.mainmenu.settings");
         _quitBtn.Text            = WorldDataService.Localize("mono.mainmenu.quit");
     }
@@ -137,6 +139,14 @@ public class MainMenuScreen : Screen
         // Buttons
         foreach (var btn in _buttons) btn.Draw(sb);
 
+        // Online status (until realm selection exists, logging in only lands back here)
+        if (ServerApiService.IsLoggedIn)
+        {
+            string status = WorldDataService.LocalizeFormat("mono.mainmenu.logged_in_as", ServerApiService.LastUsername ?? "");
+            Gfx.Text(sb, Assets.FontSmall, status,
+                new Vector2(px, _panel.Bottom - 24 - Assets.FontSmall.LineSpacing), Theme.ForegroundDim);
+        }
+
         sb.End();
     }
 
@@ -166,7 +176,16 @@ public class MainMenuScreen : Screen
         }*/
         ScreenManager.Instance.Navigate(new CharacterSelectScreen());
     }
-    private void OnLogin()     => ScreenManager.Instance.Navigate(new LoginScreen(isLogin: true));
+    private void OnLogin()
+    {
+        if (ServerApiService.IsLoggedIn)
+        {
+            ServerApiService.Logout();
+            RefreshLabels();
+            return;
+        }
+        ScreenManager.Instance.Navigate(new LoginScreen(isLogin: true));
+    }
     private void OnRegister()  => ScreenManager.Instance.Navigate(new LoginScreen(isLogin: false));
     private void OnSettings()  => ScreenManager.Instance.Navigate(new SettingsScreen());
     private void OnQuit()      => Environment.Exit(0);

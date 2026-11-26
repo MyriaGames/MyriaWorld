@@ -48,6 +48,8 @@ public class Game1 : Game
 
         AudioService.SetVolume(SettingsService.Current.MasterVolume, SettingsService.Current.Muted);
 
+        ServerApiService.AuthBaseUrl = ServerApiService.ResolveAuthBaseUrl(SettingsService.Current.ServerAddress);
+
         _screenManager = new ScreenManager(GraphicsDevice, Content, Window);
         Window.TextInput += (_, e) => _screenManager.OnTextInput(e.Character);
         base.Initialize();

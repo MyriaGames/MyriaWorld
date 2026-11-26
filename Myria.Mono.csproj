@@ -32,6 +32,10 @@
     <ProjectReference Include="..\Myria.Lib\Myria.Lib.Core\Myria.Lib.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- ServerApiService.UseHandlerForTests: lets tests swap the HTTP transport. -->
+    <InternalsVisibleTo Include="Myria.Mono.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- Raw data files loaded at runtime via File.ReadAllText — not processed by MGCB -->
     <Content Include="Content\world.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

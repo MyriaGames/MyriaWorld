@@ -36,7 +36,7 @@ Legend: ✅ Done | 🔧 In Progress | ⬜ Not Started | ⚠️ Partial
 | SC1 | Character creation screen | ✅ Done | `CharacterCreationScreen` — race list (left), class grid (right), name entry + stat preview. Loads races/classes JSON directly. Creates character and passes to `LoadingScreen(player, saveOnLoad:true)`. |
 | SC2 | Character selection screen | ✅ Done | `CharacterSelectScreen` — lists `Data/saves/local-*.json` via `LocalSaveService.List()` (no game data needed). Play/New/Delete with confirm dialog. Keyboard navigation. |
 | SC3 | Settings screen | ✅ Done | `SettingsScreen` — fullscreen toggle + resolution picker (4 presets). Persists to `Data/settings.json`. Applied on startup via `SettingsService` + `Game1.Display`. In-world: ESC → pause menu (Resume / Save / Settings / Main Menu). F5 quick-saves anywhere. Audio section placeholder for future work. |
-| SC4 | Login / Register — server wiring | ⬜ Not Started | `LoginScreen.HandleLogin` and `HandleRegister` show placeholder text. Wire to `ServerApiService` REST calls then navigate to character selection. |
+| SC4 | Login / Register — server wiring | ✅ Done | Done as SV1 + SV2 below. Navigating on to realm/character selection waits on SV3. |
 
 ---
 
@@ -74,8 +74,8 @@ Legend: ✅ Done | 🔧 In Progress | ⬜ Not Started | ⚠️ Partial
 
 | # | Item | Status | Notes |
 |---|------|--------|-------|
-| SV1 | Auth REST client | ⬜ Not Started | Port of Wpf's `ServerApiService`: login/register/account update against `MyriaAuthServer`, TOFU cert pinning, address normalization. |
-| SV2 | Wire `LoginScreen` to SV1 | ⬜ Not Started | Replace the "not yet implemented" placeholders in `HandleLogin`/`HandleRegister`; on success navigate to realm selection. |
+| SV1 | Auth REST client | ✅ Done (login/register) | New `Services/ServerApiService.cs`: login/register against the auth server, cert trust via the shared `Myria.Lib.Core` `TrustedServerCertStore` (TOFU, official host CA-only), `NormalizeAddress`/`ResolveAuthBaseUrl` (empty = official server; explicit non-http schemes rejected), 15 s timeout, bearer token on the shared `HttpClient`, `Logout()`. Unlike Wpf it maps 403 `PasswordChangeRequired` and 429 (per-IP limiter / per-account throttle) to their own `AuthResult`s instead of a generic server error. `CreateHttpMessageHandler()` is exposed for SV4. **Not ported yet**: account update (delete account, change username/password) — needed before `PasswordChangeRequired` can be resolved in-client. Covered by `ServerApiServiceTests` (stub transport) and smoke-tested against a local `Myria.Server.Auth`. |
+| SV2 | Wire `LoginScreen` to SV1 | ✅ Done | `LoginScreen` now has an optional Server field (placeholder "Official server"), Tab/Shift+Tab focus cycling, Enter to submit, client-side mirror of the server's register rules, a "Connecting..." state with inputs locked, and per-result messages (invalid credentials, username taken, server validation text, too many attempts, password change required, unreachable + detail). The request Task is polled from `Update`, never continued on the game thread. On success `AppSettings.ServerAddress`/`LastUsername` (never the password) are saved and it returns to the main menu, which shows "Logged in as X" and turns Login into Logout. **Realm selection is SV3**: when it exists, success should navigate there instead of going back. `UiTextBox` gained `Placeholder`, `MaxLength`, `Enabled`, settable `Text`/`Focused`, and tail-scrolling for long input. |
 | SV3 | Realm/lobby selection screen | ⬜ Not Started | New screen listing realms from `/api/realms`, mirroring `Page_LobbySelectionPage`. |
 | SV4 | SignalR hub client | ⬜ Not Started | Port of `GameHubService`/`ConsoleHubClient`: connect to `/hubs/game` on the chosen realm; session/presence, character sync. |
 | SV5 | Server-backed character persistence | ⬜ Not Started | Load/save characters via the realm's character API instead of (or alongside, for offline mode) `LocalSaveService`. |
