@@ -30,8 +30,9 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Myria.Lib\Myria.Lib.Core\Myria.Lib.Core.csproj" />
-    <!-- The shared, graphics-free world simulation (also used by the future Mono realm server). -->
-    <ProjectReference Include="Myria.World\Myria.World.csproj" />
+    <!-- The shared, graphics-free world simulation (also used by the future Mono realm server).
+         Its own repo next to this one, like Myria.Lib. -->
+    <ProjectReference Include="..\Myria.World\Myria.World.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Myria.World.Navigation" />
@@ -76,11 +77,6 @@
     <Content Remove="tests\**" />
     <None Remove="tests\**" />
     <EmbeddedResource Remove="tests\**" />
-    <!-- Myria.World is its own project (referenced above); don't compile its sources twice. -->
-    <Compile Remove="Myria.World\**" />
-    <Content Remove="Myria.World\**" />
-    <None Remove="Myria.World\**" />
-    <EmbeddedResource Remove="Myria.World\**" />
   </ItemGroup>
 
 </Project>
