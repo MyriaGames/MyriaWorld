@@ -177,7 +177,7 @@ Mono client ◄── SignalR ──► Mono realm server (new)
 
 P0 is client-side work that's useful even if server work starts later: it's the prerequisite for everything else, and it keeps offline play working.
 
-**P0 status (2026-11-26): done in code, not yet play-tested.** `Myria.World` (inside the Myria.Mono repo, `Myria.Mono/Myria.World/`, no MonoGame dependency) now holds:
+**P0 status (2026-11-26): done in code, not yet play-tested.** `Myria.World` (its own repo since 2026-11-26, `../Myria.World/` next to Myria.Lib, no MonoGame dependency) now holds:
 
 | Part | Contents |
 |---|---|
