@@ -31,7 +31,8 @@ public class WorldScreen : Screen
     private NavMeshRenderer   _navRenderer  = null!;
     private WorldDecorations  _decorations  = null!;
     private WorldPaths        _paths        = null!;
-    private MonsterSpawnZones _spawnZones   = null!;
+    private SpawnZoneDecals   _spawnZones   = null!;
+    private SpawnZoneLayout   _spawnLayout  = null!; // shared with the future Mono realm (Myria.World)
 
     // Character mesh
     private VertexPositionColorTexture[] _playerVerts = null!;
@@ -243,8 +244,10 @@ public class WorldScreen : Screen
         _decorations.Build(gd, _navMesh, _heights);
         _paths = new WorldPaths();
         _paths.Build(gd, _navMesh, _heights);
-        _spawnZones = new MonsterSpawnZones();
-        _spawnZones.Build(gd, _navMesh, _heights);
+        _spawnLayout = SpawnZoneLayout.Build(_navMesh,
+            roomId => WorldDataService.GetRoom(roomId) is { Monsters.Count: > 0 });
+        _spawnZones = new SpawnZoneDecals();
+        _spawnZones.Build(gd, _navMesh, _heights, _spawnLayout);
         (_decoVerts, _decoIdx, _buildings, _waypoints) = WorldDecorationSpawner.Build(_navMesh, _heights);
 
         _actions = new LocalGameActions(_player, () => _currentRoom?.Id, IsNpcInRange,
@@ -914,11 +917,14 @@ public class WorldScreen : Screen
             return new();  // not cached — re-checked each time the player enters
         if (face.RoomId.HasValue && WorldDataService.GetRoom(face.RoomId.Value) is { HasMonsters: true } room)
         {
-            var spawned = MonsterSpawner.Spawn(_navMesh, faceIndex, room, _spawnZones.GetZones(faceIndex));
-            foreach (var m in spawned)
-                m.Position = new Vector3(m.Position.X,
-                    TerrainHeights.GetHeight(_heights, _navMesh, faceIndex, m.Position.X, m.Position.Z),
-                    m.Position.Z);
+            // Which monsters and where is decided in Myria.World; the client adds height and a model.
+            var spawned = MonsterSpawner.Spawn(_navMesh, faceIndex, room, _spawnLayout.GetZones(faceIndex))
+                .Select(s => new WorldMonster(s.Template,
+                    new Vector3(s.Position.X,
+                                TerrainHeights.GetHeight(_heights, _navMesh, faceIndex, s.Position.X, s.Position.Y),
+                                s.Position.Y),
+                    s.FaceIndex))
+                .ToList();
             _faceMonsters[faceIndex] = spawned;
             return spawned;
         }

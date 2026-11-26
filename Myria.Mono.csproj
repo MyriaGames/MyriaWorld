@@ -35,6 +35,7 @@
   </ItemGroup>
   <ItemGroup>
     <Using Include="Myria.World.Navigation" />
+    <Using Include="Myria.World.Spawning" />
   </ItemGroup>
   <ItemGroup>
     <!-- ServerApiService.UseHandlerForTests: lets tests swap the HTTP transport. -->

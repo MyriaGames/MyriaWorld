@@ -1,8 +1,7 @@
-using Microsoft.Xna.Framework;
 using Myria.Lib.Core.Entities;
 using Myria.Lib.Core.Entities.Maps;
 using Myria.Lib.Core.Entities.Monsters;
-using Myria.Mono.World;
+using Myria.World.Spawning;
 using Myria.World.Navigation;
 using Xunit;
 
@@ -35,7 +34,7 @@ public class MonsterSpawnerTests
     {
         var mesh  = MakeSquareMesh();
         var room  = MakeMonsterRoom();
-        var zones = new[] { new MonsterSpawnZones.Zone(new Vector2(5, 5), 3f) };
+        var zones = new[] { new SpawnZone(new System.Numerics.Vector2(5, 5), 3f) };
 
         var spawned = MonsterSpawner.Spawn(mesh, 0, room, zones);
 
@@ -49,8 +48,8 @@ public class MonsterSpawnerTests
         var room  = MakeMonsterRoom();
         var zones = new[]
         {
-            new MonsterSpawnZones.Zone(new Vector2(3, 3), 2f),
-            new MonsterSpawnZones.Zone(new Vector2(7, 7), 2f),
+            new SpawnZone(new System.Numerics.Vector2(3, 3), 2f),
+            new SpawnZone(new System.Numerics.Vector2(7, 7), 2f),
         };
 
         var spawned = MonsterSpawner.Spawn(mesh, 0, room, zones);
@@ -74,12 +73,12 @@ public class MonsterSpawnerTests
     {
         var mesh  = MakeSquareMesh();
         var room  = MakeMonsterRoom();
-        var zones = new[] { new MonsterSpawnZones.Zone(new Vector2(5, 5), 4f) };
+        var zones = new[] { new SpawnZone(new System.Numerics.Vector2(5, 5), 4f) };
 
         var spawned = MonsterSpawner.Spawn(mesh, 0, room, zones);
 
         Assert.All(spawned, m =>
-            Assert.Equal(0, mesh.FindFaceIndex(new Vector2(m.Position.X, m.Position.Z))));
+            Assert.Equal(0, mesh.FindFaceIndex(m.Position)));
     }
 
     [Fact]
@@ -87,8 +86,52 @@ public class MonsterSpawnerTests
     {
         var mesh = MakeSquareMesh();
         var room = new Room("Test Room", "") { HasMonsters = true, Monsters = [] };
-        var zones = new[] { new MonsterSpawnZones.Zone(new Vector2(5, 5), 3f) };
+        var zones = new[] { new SpawnZone(new System.Numerics.Vector2(5, 5), 3f) };
 
         Assert.Empty(MonsterSpawner.Spawn(mesh, 0, room, zones));
+    }
+
+    [Fact]
+    public void SameSeed_GivesTheSameSpawns()
+    {
+        var mesh  = MakeSquareMesh();
+        var room  = MakeMonsterRoom();
+        var zones = new[] { new SpawnZone(new System.Numerics.Vector2(5, 5), 3f) };
+
+        var a = MonsterSpawner.Spawn(mesh, 0, room, zones, new Random(42));
+        var b = MonsterSpawner.Spawn(mesh, 0, room, zones, new Random(42));
+
+        Assert.Equal(a.Select(s => s.Position), b.Select(s => s.Position));
+    }
+
+    // ── SpawnZoneLayout ───────────────────────────────────────────────────────
+
+    [Fact]
+    public void Layout_GivesMonsterFacesOneOrTwoClearingsInsideTheFace()
+    {
+        var mesh   = MakeSquareMesh();
+        var layout = SpawnZoneLayout.Build(mesh, _ => true);
+
+        var zones = layout.GetZones(0);
+        Assert.InRange(zones.Count, 1, 2);
+        Assert.All(zones, z => Assert.Equal(0, mesh.FindFaceIndex(z.Center)));
+    }
+
+    [Fact]
+    public void Layout_FacesWhoseRoomHasNoMonsters_GetNoClearings()
+        => Assert.Empty(SpawnZoneLayout.Build(MakeSquareMesh(), _ => false).GetZones(0));
+
+    [Fact]
+    public void Layout_IsDeterministic_SoClientAndServerAgree()
+    {
+        // Option A: the server spawns monsters in these clearings, the client draws them. Both
+        // build the layout independently from the same navmesh, so it must come out identical.
+        var mesh = NavMeshLoader.Load(Path.Combine("Content", "world.json"));
+        var a = SpawnZoneLayout.Build(mesh, _ => true);
+        var b = SpawnZoneLayout.Build(mesh, _ => true);
+
+        Assert.NotEmpty(a.All);
+        Assert.Equal(a.All.SelectMany(f => f.Zones), b.All.SelectMany(f => f.Zones));
+        Assert.All(a.All, f => Assert.All(f.Zones, z => Assert.Equal(f.FaceIndex, mesh.FindFaceIndex(z.Center))));
     }
 }
