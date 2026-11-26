@@ -33,6 +33,15 @@ public sealed class WorldMapOverlay : IDisposable
     // ── GPU resources ─────────────────────────────────────────────────────────
 
     private RenderTarget2D? _bg;
+    private VertexBuffer?   _vb;
+    private IndexBuffer?    _ib;
+    private int             _primCount;
+    private GraphicsDevice? _gd;
+    private BasicEffect?    _effect;
+
+    // Screen size the panel was last laid out for; _bg is stale (wrong size) while dirty.
+    private int  _layoutW, _layoutH;
+    private bool _bgDirty;
 
     // ── state ─────────────────────────────────────────────────────────────────
 
@@ -45,10 +54,8 @@ public sealed class WorldMapOverlay : IDisposable
 
     public void Build(GraphicsDevice gd, NavMesh mesh, BasicEffect effect, int sw, int sh)
     {
-        _panX = Pad;         _panY = Pad;
-        _panW = sw - Pad*2;  _panH = sh - Pad*2;
-        _mapX = _panX;       _mapY = _panY + HdrH;
-        _mapW = _panW;       _mapH = _panH - HdrH;
+        _gd     = gd;
+        _effect = effect;
 
         // ── world bounding box ────────────────────────────────────────────────
 
@@ -106,10 +113,58 @@ public sealed class WorldMapOverlay : IDisposable
 
         if (idx.Count == 0) return;
 
-        var vb = new VertexBuffer(gd, typeof(VertexPositionColor), verts.Count, BufferUsage.WriteOnly);
-        vb.SetData(verts.ToArray());
-        var ib = new IndexBuffer(gd, IndexElementSize.ThirtyTwoBits, idx.Count, BufferUsage.WriteOnly);
-        ib.SetData(idx.ToArray());
+        // Kept for the overlay's lifetime: re-rendering after a resize is then just one draw call.
+        _vb = new VertexBuffer(gd, typeof(VertexPositionColor), verts.Count, BufferUsage.WriteOnly);
+        _vb.SetData(verts.ToArray());
+        _ib = new IndexBuffer(gd, IndexElementSize.ThirtyTwoBits, idx.Count, BufferUsage.WriteOnly);
+        _ib.SetData(idx.ToArray());
+        _primCount = idx.Count / 3;
+
+        Layout(sw, sh);
+        Render();
+    }
+
+    // ── layout / resize ──────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Call at the very start of the frame's Draw, before anything else is rendered: if the
+    /// screen size changed since the last layout, re-lays out the panel and, when
+    /// <paramref name="visible"/>, re-renders the map texture right away (otherwise on the
+    /// first frame it's visible again, so dragging the window edge with the map closed costs
+    /// nothing). Never call it between SpriteBatch.Begin/End: switching render targets
+    /// mid-frame can discard what was already drawn to the back buffer.
+    /// </summary>
+    public void Prepare(int sw, int sh, bool visible)
+    {
+        if (_gd == null) return;
+        if (sw != _layoutW || sh != _layoutH)
+        {
+            Layout(sw, sh);
+            _bgDirty = true;
+        }
+        if (_bgDirty && visible) Render();
+    }
+
+    private void Layout(int sw, int sh)
+    {
+        _layoutW = sw;
+        _layoutH = sh;
+        // Clamped so a tiny or minimised window (viewport can be 0x0) never yields a
+        // zero-sized render target, which would throw.
+        _panX = Pad;                       _panY = Pad;
+        _panW = Math.Max(1, sw - Pad * 2); _panH = Math.Max(HdrH + 1, sh - Pad * 2);
+        _mapX = _panX;                     _mapY = _panY + HdrH;
+        _mapW = _panW;                     _mapH = _panH - HdrH;
+    }
+
+    private void Render()
+    {
+        if (_gd == null || _effect == null || _vb == null || _ib == null) return;
+        var gd = _gd;
+        var effect = _effect;
+
+        _bg?.Dispose();
+        _bg = null;
 
         var rt = new RenderTarget2D(gd, _mapW, _mapH, false,
                                     SurfaceFormat.Color, DepthFormat.None);
@@ -137,12 +192,12 @@ public sealed class WorldMapOverlay : IDisposable
         effect.Projection = Matrix.CreateOrthographic(_spanX, _spanZ, 0f, 200f);
         effect.World      = Matrix.Identity;
 
-        gd.SetVertexBuffer(vb);
-        gd.Indices = ib;
+        gd.SetVertexBuffer(_vb);
+        gd.Indices = _ib;
         foreach (var pass in effect.CurrentTechnique.Passes)
         {
             pass.Apply();
-            gd.DrawIndexedPrimitives(PrimitiveType.TriangleList, 0, 0, idx.Count / 3);
+            gd.DrawIndexedPrimitives(PrimitiveType.TriangleList, 0, 0, _primCount);
         }
 
         gd.SetRenderTarget(null);
@@ -155,9 +210,8 @@ public sealed class WorldMapOverlay : IDisposable
         effect.Projection    = savedProj;
         effect.World         = savedWorld;
 
-        vb.Dispose();
-        ib.Dispose();
-        _bg = rt;
+        _bg      = rt;
+        _bgDirty = false;
     }
 
     // ── draw (inside SpriteBatch.Begin/End) ──────────────────────────────────
@@ -167,7 +221,9 @@ public sealed class WorldMapOverlay : IDisposable
                      HashSet<int> visited,
                      IEnumerable<WorldNpc> npcs)
     {
-        if (!IsOpen || _bg == null) return;
+        // A stale texture (resized but not yet re-rendered; Prepare wasn't called this frame)
+        // would draw stretched with misplaced labels, so skip a frame instead.
+        if (!IsOpen || _bg == null || _bgDirty) return;
 
         // ── dark backdrop ─────────────────────────────────────────────────────
         Gfx.Rect(sb, 0, 0, sw, sh, new Color(0, 0, 0, 210));
@@ -274,7 +330,8 @@ public sealed class WorldMapOverlay : IDisposable
         return (_mapX + px, _mapY + py);
     }
 
-    public Texture2D? MapTexture => _bg;
+    /// <summary>Null while stale after a resize (until <see cref="Prepare"/> re-renders it).</summary>
+    public Texture2D? MapTexture => _bgDirty ? null : _bg;
     public Rectangle  MapArea    => new(_mapX, _mapY, _mapW, _mapH);
 
     // ── cleanup ───────────────────────────────────────────────────────────────
@@ -283,5 +340,10 @@ public sealed class WorldMapOverlay : IDisposable
     {
         _bg?.Dispose();
         _bg = null;
+        _vb?.Dispose();
+        _vb = null;
+        _ib?.Dispose();
+        _ib = null;
+        _gd = null;
     }
 }

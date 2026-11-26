@@ -1408,6 +1408,12 @@ public class WorldScreen : Screen
     public override void Draw(SpriteBatch sb)
     {
         var gd = ScreenManager.Instance.GraphicsDevice;
+
+        // First thing in the frame: re-render the world map for a new window size if it (or
+        // fast travel, which shows the same texture) is on screen. It switches render targets,
+        // which must not happen after drawing to the back buffer has started.
+        _worldMap.Prepare(gd.Viewport.Width, gd.Viewport.Height, visible: _worldMap.IsOpen || _fastTravel.IsOpen);
+
         gd.Clear(_weather.SkyColor);
 
         gd.DepthStencilState = DepthStencilState.Default;

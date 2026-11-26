@@ -14,9 +14,8 @@ public sealed class FastTravelOverlay
     private IReadOnlyList<WorldWaypoint> _discovered = [];
     private WorldWaypoint?             _pending;
 
-    // Map rendering context — set when opened
-    private Texture2D? _mapTex;
-    private Rectangle  _mapArea;
+    // Map rendering context — set when opened. Texture and area are read from it live (not
+    // copied at Open) because a window resize re-lays out and re-renders the world map.
     private WorldMapOverlay? _worldMap;
 
     // Per-frame hover state (set in Update, used in Draw)
@@ -41,8 +40,6 @@ public sealed class FastTravelOverlay
         _discovered    = discovered;
         _pending       = null;
         _hovered       = null;
-        _mapTex        = worldMap.MapTexture;
-        _mapArea       = worldMap.MapArea;
         _worldMap      = worldMap;
         IsOpen         = true;
     }
@@ -90,7 +87,7 @@ public sealed class FastTravelOverlay
 
     public void Draw(SpriteBatch sb, int sw, int sh)
     {
-        if (!IsOpen || _mapTex == null) return;
+        if (!IsOpen || _worldMap?.MapTexture is not { } mapTex) return;
 
         const int Pad  = 55;
         const int HdrH = 36;
@@ -121,7 +118,7 @@ public sealed class FastTravelOverlay
             new Color(120, 110, 140));
 
         // Map background
-        sb.Draw(_mapTex, _mapArea, new Color(255, 255, 255, 220));
+        sb.Draw(mapTex, _worldMap.MapArea, new Color(255, 255, 255, 220));
 
         // Waypoint icons
         for (int i = 0; i < _discovered.Count; i++)
