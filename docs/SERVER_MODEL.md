@@ -1,0 +1,132 @@
+# Mono online play: server model options
+
+Status: **decision needed** (2026-11-26). Blocks SV4–SV6, NA1–NA4 and MP1–MP8 in [TODO.md](../TODO.md).
+
+## The problem
+
+Mono can log in and pick a realm (SV1–SV3), but it can't play there. The realm server only accepts progress that it computed itself:
+
+- Since security review A06 F1, `POST /api/characters` only creates a character (name, race, class) and applies two one-time choices. Everything else in the request is ignored ("progress only comes from play", `CharactersController.cs:227-280`).
+- Play happens over the SignalR `GameHub`. The client sends intents (`StartCombat(roomId)`, `CharacterAttack()`, `Gather(roomId)`, `QuestAction(id)`), and the server works out the result with Myria.Lib.Core logic. The other economy fixes (A06 F3–F14) follow the same rule: check again on the server, then pay atomically or not at all.
+
+Mono's gameplay doesn't fit that model:
+
+| | Realm server today | Mono today |
+|---|---|---|
+| Space | Room id only (`CharacterPresenceService`) | Continuous XZ position on a navmesh. Each face has a Lib `RoomId` (face ≈ room) |
+| Monsters | Cloned per encounter from a template. No position, no lifetime. Rooms only keep a population count | Persistent per-face `WorldMonster`s with position, aggro/leash AI, respawn timers |
+| Combat | Turn-based `CombatEncounter`. The enemy's turn runs inside the player's call | Real time: 1.5 s auto-attack, 1.5 s global cooldown, 1.8 s monster swings, range checks, AoE radius 8, poison/stun ticks |
+| Damage math | Lib (`CombatEncounter`) | Mostly local formulas in `WorldScreen` (`DoAutoAttack`, `CalcDamage`, `RollMiss`, `TryApplyStatus`) |
+| Timing | Request-driven. The only background tick is the 10-minute world tick | 60 Hz frame loop, with all timers integrated per frame |
+| Rewards | Computed on the server | Computed on the client (`OnMonsterKilled` → `GainXp`, `LootGenerator`) |
+
+Non-combat actions are the easy part. Gathering, crafting, upgrading, NPC shops, quests, equip and class/job changes are all room-based on both sides, and the hub methods for them already exist. Mono already knows the current `RoomId` from the face it is on. The real decision is about **combat and the world monsters**.
+
+## Options
+
+### A: Server runs the world (authoritative real-time simulation)
+
+The server runs a fixed tick per zone (about 10–20 Hz). It owns monster positions, AI, HP and respawns, plus player positions. The client sends movement input and attack/skill intents. It renders the result with local prediction for its own movement and interpolation for everything else (NA2).
+
+- **Needs:**
+  - Move `NavMesh`, `MonsterSpawner`, the `WorldMonster` AI and the combat formulas out of Mono into an XNA-free shared library the server can run.
+  - A tick-loop hosted service per zone on the realm server.
+  - Position sync and interest management (NA1, NA3).
+  - A Mono-specific hub surface.
+- **Pros:** cheat-proof by construction. Other players see and fight the *same* monsters, so MP1 (other players in the world) and MP4 (group combat) come naturally. This is how a real action MMO works.
+- **Cons:** by far the largest. The server needs CPU per active zone. Attacks feel the round-trip latency unless you add predicted hit effects. It's a new kind of server code: the realm has no real-time loop today.
+- **Effort:** XL (client refactor L, server L–XL, netcode M).
+
+### B: Client simulates, server decides outcomes (hybrid, request-driven)
+
+The client keeps moving, animating and running monster AI locally for feel. Every outcome is decided on the server, per player:
+
+- **Engaging:** the client calls `EngageMonster(roomId, spawnSlot)`. The server checks that the player's room matches, picks or clones the monster from the room's encounter list (as `StartCombat` does today), and tracks its HP.
+- **Attacking and skills:** the client sends `Attack(targetId)` / `CastSkill(skillId, targetId)`. The server enforces wall-clock cooldowns (auto-attack interval, global cooldown) and mana, does coarse range and room checks, and computes damage with *Lib* formulas. Mono's local formulas move into Lib.
+- **Monster hits:** worked out by the server from elapsed time ("catch-up" on the next call, or a timeout). Not attacking doesn't pause the monster.
+- **Kills:** the server grants XP, loot and quest progress, and returns them.
+- **Movement:** stays client-authoritative, with sanity checks: maximum speed between position reports, face/portal adjacency, room access requirements.
+
+- **Needs:** a real-time variant of `CombatEncounter` on the server, a handful of hub methods, the formulas moved into Lib, and a client-side "action backend" split (see Prerequisite).
+- **Pros:** fits the server's existing request-driven design, so no tick loop is needed. Progress is server-computed, which satisfies A06. It's a natural stepping stone to A: the encounter state just becomes shared later.
+- **Cons:**
+  - Each player fights their own copies of the monsters, so two players don't see the same monster's HP until a later upgrade to A.
+  - Position lies are bounded but possible: speed hacks are capped by the checks, and kiting can be faked.
+  - Server-timed monster damage needs careful design so it feels fair at higher latency.
+- **Effort:** L (client refactor M–L, server M).
+
+### C: Map Mono onto the existing turn-based hub
+
+Mono paces the existing `StartCombat(roomId)` + `CharacterAttack()` / `CharacterCastSkill()` calls on its own timer and plays the results back as real-time animation.
+
+- **Needs:** client work only. Zero server work, and characters stay shared with WPF/Console on the same realms.
+- **Cons:**
+  - The server picks the monster, not the one the player clicked.
+  - One monster at a time.
+  - The enemy only acts when the player acts.
+  - Range, kiting, AoE and positioning become meaningless.
+
+  Mono's distinguishing combat shrinks to presentation, and the world monsters become decoration.
+- **Effort:** M. Cheap now, and a dead end for MP4.
+
+### D: Online is social only
+
+Mono progression stays offline and local. Online means login, presence, chat, and seeing other players move (NA1–NA3, MP1 without shared combat, MP2, MP8).
+
+- **Pros:** cheapest, with no anti-cheat burden: offline saves don't matter to anyone else.
+- **Cons:** no online progression, no trade/shops/guild economy for Mono characters.
+- **Effort:** M (mostly netcode for showing positions).
+
+## A decision that applies to every option: same realm or Mono realms?
+
+With A or B, Mono's real-time combat produces XP and loot at different rates than turn-based combat. If one character can be played in both WPF and Mono, players will farm in whichever is easier, and balance becomes a two-front problem.
+
+**Recommendation: separate Mono realms (SV6).** The infrastructure mostly exists already: each realm is its own server instance with its own database, and the Auth server serves the realm directory.
+
+- Add a `Ruleset`/`Client` field to the realm directory entries, so each client lists only compatible realms. Mono's `RealmSelectScreen` would filter on it.
+- Inside the realm server, the cleanest split is a separate hub (for example `/hubs/mono`) that reuses the shared services (sessions, presence, world state, NPC/quest/gather logic). Only the combat and position parts differ. The alternative, a flag inside `GameHub` (3,600 lines), would make that class worse.
+
+C is the only option that keeps characters shared. That is its one real advantage.
+
+## Prerequisite for A, B or C: split simulation from `WorldScreen`
+
+`WorldScreen.cs` is 3,477 lines and does input, simulation, combat formulas, reward grants, NPC/shop/craft UI hit-testing, saving and drawing, all through shared private fields. Every reward-granting point is listed below. Each one would have to become "ask the server" online while staying local offline:
+
+| Change | Where today |
+|---|---|
+| Kill XP / quest kill progress / loot | `OnMonsterKilled` (`WorldScreen.cs:1123`) |
+| Gathering | `HandleGather` (`:900`) |
+| Craft / upgrade | `:2171`, `:2207` |
+| NPC buy / sell | `:2331`, `:2366`, `:2375` |
+| Quest accept / turn-in | `AcceptQuest` `:2264`, `TurnInQuest` `:2280` |
+| Equip / unequip, class / job change | `TryEquip` `:3183`, `:2405`, `:2071` |
+
+The proposed step: introduce an action backend interface (`IGameActions`: `Attack`, `CastSkill`, `Gather`, `Buy`, `Sell`, `Craft`, `AcceptQuest`, …) with `LocalGameActions` (today's code, moved out of `WorldScreen`) and later `RemoteGameActions` (hub calls). It is pure client refactoring, keeps offline play working, can be done and tested now, and doesn't depend on the server decision except for D.
+
+## Bugs found during the survey (separate from this decision)
+
+- **Mono, double XP on poison kills:** the poison tick calls `_player.GainXp(...)` and then `OnMonsterKilled(m)`, which grants XP again (`WorldScreen.cs:648-649` and `:1126`).
+- **Mono, dead ground-loot path:** `TryPickupNearbyLoot` (`:1188`) reads `_lootDrops`, but nothing ever adds to it. Loot goes straight into the inventory instead.
+- **Mono, position isn't restored on load:** `_pos` starts at `Vector3.Zero`. `CurrentRoomId` is saved but never used to place the player, and respawn also returns to the origin.
+- **Mono, no autosave:** progress is only saved by the quicksave key or the pause menu, not on exit or death.
+- **Realm server, `JoinRoom` has no overworld adjacency check** (`GameHub.cs:557-614`). Only dungeon rooms check exits (`DungeonRun.CanMove`), so a client can move to any overworld room whose requirements it meets. This is the other agent's area (v0.3).
+- **Realm server, solo combat wins aren't persisted immediately:** `RunCombatAction` doesn't save. Progress stays in memory until another save path runs (disconnect, heal, trade, …).
+
+## Recommendation
+
+**B on separate Mono realms, with the `IGameActions` refactor first.** It meets the server's anti-cheat rule without inventing a tick-loop server, reuses the existing hub services for everything except combat and position, and keeps an upgrade path to A when shared monsters are needed for MP4.
+
+Suggested phasing:
+1. **Client-only:** the `IGameActions` refactor plus the four Mono bugs above. Offline play keeps working throughout.
+2. **SV4:** hub client (connect, `LoadCharacter`, presence), plus the non-combat actions through `RemoteGameActions`.
+3. **Server:** Mono ruleset/realm flag, a `/hubs/mono` surface, real-time encounter service, and Mono's combat formulas moved into Lib.
+4. **SV5:** online character roster (list / create / delete / play) on Mono realms.
+5. **NA1–NA3 + MP1:** position sync and other players in the world.
+6. **Later:** move encounter state to shared, server-ticked monsters (option A) if and when group combat (MP4) needs it.
+
+## Questions for the owner
+
+1. Should a character be playable in **both** WPF/Console and Mono? A yes points to C. A no points to separate realms with B or A.
+2. Is **shared-world combat** (two players hitting the same monster) needed soon, or can it wait? Soon pushes toward A from the start.
+3. How much **position/speed cheating** is tolerable, given that progress itself would be server-computed under A or B?
+4. Server work lands in `Myria.Server.Realm` and `Myria.Lib` on the v0.3 branch that the other agent is working on. Who does it, and in what order relative to their work?
