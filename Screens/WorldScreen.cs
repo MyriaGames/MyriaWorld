@@ -293,9 +293,21 @@ public class WorldScreen : Screen
 
     public override void OnExit()
     {
-        SaveGame(); // leaving to the main menu (or settings) — don't lose progress since the last save
-        _player.LeveledUp -= OnLevelUp;
+        // Leaving to the main menu (or settings): don't lose progress since the last save. Not when
+        // a crash is replacing this screen with ErrorScreen: the crashed frame may have left the
+        // character half-updated, and the last good save is the safer copy.
+        if (!Game1.Instance.IsInCrashState) SaveGame();
         Game1.Instance.IsMouseVisible = true;
+    }
+
+    // Only when the world is left for good. Opening Settings from the pause menu merely covers
+    // this screen (OnExit) and must keep the GPU buffers and the level-up subscription alive:
+    // releasing them in OnExit used to leave an invisible world (and no level-up banner) after
+    // returning from Settings, since LoadContent doesn't run again for a loaded screen.
+    public override void Unload()
+    {
+        _player.LeveledUp -= OnLevelUp;
+        _effect.Dispose();
         _navRenderer.Dispose();
         _minimapRenderer.Dispose();
         _worldMap.Dispose();
@@ -3194,7 +3206,10 @@ public class WorldScreen : Screen
     }
 
     /// <summary>Window closed while in the world (ScreenManager forwards Game.Exiting).</summary>
-    public override void OnAppExiting() => SaveGame();
+    public override void OnAppExiting()
+    {
+        if (!Game1.Instance.IsInCrashState) SaveGame();
+    }
 
     private void DrawSavedFlash(SpriteBatch sb)
     {

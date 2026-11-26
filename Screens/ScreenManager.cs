@@ -42,15 +42,29 @@ public class ScreenManager
         if (_history.Count > 0) _pending = _history.Pop();
     }
 
-    public void ClearHistory() => _history.Clear();
+    public void ClearHistory()
+    {
+        while (_history.Count > 0)
+        {
+            var s = _history.Pop();
+            if (s != _current && s != _pending) Discard(s);
+        }
+    }
 
     public void Update(GameTime gameTime)
     {
         if (_pending != null)
         {
-            _current?.OnExit();
+            var previous = _current;
+            previous?.OnExit();
             _current = _pending;
             _pending = null;
+
+            // Navigate pushed the previous screen onto the back stack (it'll be returned to);
+            // GoBack and NavigateReplace didn't, so it's gone for good.
+            if (previous != null && previous != _current && !_history.Contains(previous))
+                Discard(previous);
+
             if (!_current.IsLoaded)
             {
                 _current.Initialize();
@@ -60,6 +74,13 @@ public class ScreenManager
             _current.OnEnter();
         }
         _current?.Update(gameTime);
+    }
+
+    private static void Discard(Screen s)
+    {
+        if (!s.IsLoaded) return;
+        s.Unload();
+        s.IsLoaded = false;
     }
 
     public void Draw(SpriteBatch sb)

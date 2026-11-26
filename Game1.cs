@@ -101,4 +101,8 @@ public class Game1 : Game
 
     /// <summary>Called by ErrorScreen's "Main Menu" recovery button so a later crash is caught again.</summary>
     public void ResetCrashGuard() => _handledCrash = false;
+
+    /// <summary>True from a caught runtime crash until the player recovers via ErrorScreen.
+    /// Game state may be half-updated then, so it must not be saved.</summary>
+    public bool IsInCrashState => _handledCrash;
 }
