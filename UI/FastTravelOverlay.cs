@@ -1,6 +1,7 @@
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
+using Myria.Mono.Services;
 using Myria.Mono.World;
 
 namespace Myria.Mono.UI;
@@ -107,13 +108,13 @@ public sealed class FastTravelOverlay
         Gfx.Border(sb, new Rectangle(panX, panY, panW, panH), new Color(100, 160, 220, 200));
 
         // Header
-        const string title = "Fast Travel";
+        string title = WorldDataService.Localize("mono.travel.title");
         var tsz = Assets.FontNormal.MeasureString(title);
         Gfx.Text(sb, Assets.FontNormal, title,
             new Vector2(panX + (panW - tsz.X) / 2f, panY + (HdrH - tsz.Y) / 2f),
             new Color(140, 200, 255));
 
-        const string hint = "Click waypoint to travel   ESC Close";
+        string hint = WorldDataService.Localize("mono.travel.hint");
         var hsz = Assets.FontSmall.MeasureString(hint);
         Gfx.Text(sb, Assets.FontSmall, hint,
             new Vector2(panX + panW - hsz.X - 12, panY + (HdrH - hsz.Y) / 2f),
@@ -144,7 +145,7 @@ public sealed class FastTravelOverlay
             Color labelCol = isCurr ? new Color(255, 220, 80)
                            : isHover ? Color.White
                            : new Color(210, 200, 175);
-            string label = isCurr ? $"{wp.Name} (here)" : wp.Name;
+            string label = isCurr ? WorldDataService.LocalizeFormat("mono.travel.here", wp.Name) : wp.Name;
             Gfx.Text(sb, Assets.FontSmall, label,
                 new Vector2(sx + IconR + 4, sy - Assets.FontSmall.LineSpacing / 2f),
                 labelCol);

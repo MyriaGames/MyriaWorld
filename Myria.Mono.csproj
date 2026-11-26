@@ -99,6 +99,15 @@
     <Content Include="Data\locales\en.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <Content Include="Data\locales\de.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <!-- Placeholder test tones for co1_first_day's dialogue lines, exercising the optional
+         per-line voice-clip lookup end-to-end (AudioService.PlayVoiceClip / DialogueOverlay).
+         Not real voice acting — just audible, distinguishable per-line beeps for testing. -->
+    <Content Include="Data\voice\**\*.wav">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <!-- All Myria.Lib.Core game data — linked from the shared MyriaRPG data directory -->
     <Content Include="..\Data\**\*" Link="Data\%(RecursiveDir)%(Filename)%(Extension)">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

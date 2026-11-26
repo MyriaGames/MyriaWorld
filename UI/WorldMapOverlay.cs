@@ -1,5 +1,6 @@
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
+using Myria.Mono.Services;
 using Myria.Mono.World;
 
 namespace Myria.Mono.UI;
@@ -161,7 +162,7 @@ public sealed class WorldMapOverlay : IDisposable
 
     // ── draw (inside SpriteBatch.Begin/End) ──────────────────────────────────
 
-    public void Draw(SpriteBatch sb, int sw, int sh,
+    public void Draw(SpriteBatch sb, int sw, int sh, string toggleKeyLabel,
                      Vector3 playerPos, int currentFace,
                      HashSet<int> visited,
                      IEnumerable<WorldNpc> npcs)
@@ -176,13 +177,13 @@ public sealed class WorldMapOverlay : IDisposable
         Gfx.Rect(sb, _panX, _panY, _panW, HdrH,  new Color(30, 24, 50, 255));
         Gfx.Border(sb, new Rectangle(_panX, _panY, _panW, _panH), new Color(160, 130, 55, 200));
 
-        string title = "World Map";
+        string title = WorldDataService.Localize("mono.map.title");
         var    tsz   = Assets.FontNormal.MeasureString(title);
         Gfx.Text(sb, Assets.FontNormal, title,
             new Vector2(_panX + (_panW - tsz.X) / 2f, _panY + (HdrH - tsz.Y) / 2f),
             Theme.GoldSoft);
 
-        string hint = "[M] Close";
+        string hint = WorldDataService.LocalizeFormat("mono.map.close_hint", toggleKeyLabel);
         var    hsz  = Assets.FontSmall.MeasureString(hint);
         Gfx.Text(sb, Assets.FontSmall, hint,
             new Vector2(_panX + _panW - hsz.X - 10, _panY + (HdrH - hsz.Y) / 2f),
@@ -233,21 +234,22 @@ public sealed class WorldMapOverlay : IDisposable
 
     private static readonly (string label, Color col)[] LegendEntries =
     [
-        ("City",    new Color( 95, 88, 80)),
-        ("Grass",   new Color( 42, 68, 42)),
-        ("Forest",  new Color( 28, 52, 28)),
-        ("Stone",   new Color( 75, 75, 80)),
-        ("Dirt",    new Color( 90, 65, 40)),
-        ("Cave",    new Color( 35, 30, 40)),
-        ("Dungeon", new Color( 25, 18, 30)),
+        ("mono.map.legend.city",    new Color( 95, 88, 80)),
+        ("mono.map.legend.grass",   new Color( 42, 68, 42)),
+        ("mono.map.legend.forest",  new Color( 28, 52, 28)),
+        ("mono.map.legend.stone",   new Color( 75, 75, 80)),
+        ("mono.map.legend.dirt",    new Color( 90, 65, 40)),
+        ("mono.map.legend.cave",    new Color( 35, 30, 40)),
+        ("mono.map.legend.dungeon", new Color( 25, 18, 30)),
     ];
 
     private void DrawLegend(SpriteBatch sb)
     {
         int x = _panX + 10;
         int y = _panY + _panH - 22;
-        foreach (var (label, col) in LegendEntries)
+        foreach (var (labelKey, col) in LegendEntries)
         {
+            string label = WorldDataService.Localize(labelKey);
             Gfx.Rect(sb, x, y - 1, 12, 12, col);
             Gfx.Border(sb, new Rectangle(x, y - 1, 12, 12), new Color(120, 110, 90, 160));
             Gfx.Text(sb, Assets.FontSmall, label, new Vector2(x + 15, y - 3),

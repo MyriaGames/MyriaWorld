@@ -5,60 +5,98 @@ using Myria.Mono.Services;
 
 namespace Myria.Mono.UI;
 
-public enum DialogueMode { Regular, QuestAccept, QuestReturn }
-
+/// <summary>
+/// The "talking screen" — walks a List&lt;DialogLine&gt; one line at a time with its own distinct
+/// visual treatment (a docked speaker-tag + text box, not another centered modal panel), instead
+/// of collapsing a whole conversation into a single summary the way the old version of this class
+/// did. Used for quest accept/return dialogue today; generic enough to reuse for a plain NPC
+/// "talk" flavor-text conversation later (see Open's audioContextId parameter).
+///
+/// Each line optionally plays a voice clip via AudioService.PlayVoiceClip — if
+/// Data/voice/{audioContextId}/{lineIndex}.wav doesn't exist, the line is silently text-only, so
+/// nothing needs to know in advance whether a given line is voiced.
+/// </summary>
 public sealed class DialogueOverlay
 {
-    public bool         IsOpen { get; private set; }
-    public DialogueMode Mode   { get; private set; }
+    public bool IsOpen { get; private set; }
+    public bool IsLastLine => _index >= _lines.Count - 1;
 
-    // Regular dialogue
-    private string   _npcName = "";
-    private string[] _lines   = [];
+    private List<DialogLine> _lines = new();
+    private int    _index;
+    private string _speakerDisplayName = "";
+    private string _audioContextId = "";
+    private Action? _onFinished;
+    private Action? _onCancelled;
 
-    // Quest data (used in QuestAccept / QuestReturn modes)
-    public  Quest?   PendingQuest { get; private set; }
+    private const int BoxH  = 150;
+    private const int PadX  = 28;
+    private const int PadY  = 22;
 
-    private const int PanelW  = 500;
-    private const int LineH   = 22;
-    private const int PadX    = 20;
-    private const int PadY    = 14;
-    private const int TitleH  = 42;
-    private const int FooterH = 32;
+    // ── Open / advance / cancel ──────────────────────────────────────────────
 
-    // ── Open helpers ──────────────────────────────────────────────────────────
-
-    public void Open(string npcName, string[] lines)
+    /// <summary>
+    /// Opens the talking screen over <paramref name="lines"/>. An empty list is treated as "this
+    /// conversation has nothing authored" — it still opens with a single "..." line rather than
+    /// silently skipping straight to <paramref name="onFinished"/>, so the caller's post-dialogue
+    /// step (e.g. the quest accept/turn-in panel) never appears with zero transition.
+    /// </summary>
+    public void Open(string npcDisplayName, IReadOnlyList<DialogLine> lines, string audioContextId,
+                      Action? onFinished = null, Action? onCancelled = null)
     {
-        _npcName    = npcName;
-        _lines      = lines;
-        PendingQuest = null;
-        Mode         = DialogueMode.Regular;
+        _speakerDisplayName = npcDisplayName;
+        _lines       = lines.Count > 0 ? new List<DialogLine>(lines) : new List<DialogLine> { new() { Speaker = "npc", Text = "..." } };
+        _index       = 0;
+        _audioContextId = audioContextId;
+        _onFinished  = onFinished;
+        _onCancelled = onCancelled;
         IsOpen       = true;
+        PlayCurrentLineAudio();
     }
 
-    public void OpenQuestAccept(string npcName, Quest quest)
+    /// <summary>Advances to the next line, or — from the last line — closes and runs onFinished.</summary>
+    public void Advance()
     {
-        _npcName     = npcName;
-        PendingQuest = quest;
-        Mode         = DialogueMode.QuestAccept;
-        _lines       = BuildQuestAcceptLines(quest);
-        IsOpen       = true;
+        if (!IsOpen) return;
+        if (IsLastLine)
+        {
+            IsOpen = false;
+            _onFinished?.Invoke();
+        }
+        else
+        {
+            _index++;
+            PlayCurrentLineAudio();
+        }
     }
 
-    public void OpenQuestReturn(string npcName, Quest quest)
+    /// <summary>Closes without running onFinished — the whole interaction is abandoned, not just
+    /// the dialogue-reading step (matches Wpf's Decline being available throughout the reader).</summary>
+    public void Cancel()
     {
-        _npcName     = npcName;
-        PendingQuest = quest;
-        Mode         = DialogueMode.QuestReturn;
-        _lines       = BuildQuestReturnLines(quest);
-        IsOpen       = true;
+        if (!IsOpen) return;
+        IsOpen = false;
+        _onCancelled?.Invoke();
     }
 
-    public void Close()
+    private void PlayCurrentLineAudio()
     {
-        IsOpen       = false;
-        PendingQuest = null;
+        if (string.IsNullOrEmpty(_audioContextId)) return;
+        string path = Path.Combine("Data", "voice", _audioContextId, $"{_index}.wav");
+        AudioService.PlayVoiceClip(path);
+    }
+
+    // ── Speaker resolution ────────────────────────────────────────────────────
+
+    private string ResolveSpeaker(DialogLine line)
+    {
+        string s = line.Speaker ?? "";
+        if (s.Length == 0 || s.Equals("npc", StringComparison.OrdinalIgnoreCase))
+            return _speakerDisplayName;
+        if (s.Equals("player", StringComparison.OrdinalIgnoreCase) || s.Equals("Character", StringComparison.OrdinalIgnoreCase))
+            return WorldDataService.Localize("mono.dialogue.you");
+        if (s.StartsWith("npc:", StringComparison.OrdinalIgnoreCase))
+            return s[4..]; // a specific other NPC id — no name registry lookup needed yet, id reads fine as a fallback
+        return s; // literal speaker name authored directly in the data
     }
 
     // ── Draw ─────────────────────────────────────────────────────────────────
@@ -66,86 +104,62 @@ public sealed class DialogueOverlay
     public void Draw(SpriteBatch sb, int sw, int sh)
     {
         if (!IsOpen) return;
+        var line = _lines[_index];
+        string speaker = ResolveSpeaker(line);
+        string text    = WorldDataService.Localize(line.Text);
 
-        int panelH = TitleH + _lines.Length * LineH + PadY + FooterH;
-        int px     = (sw - PanelW) / 2;
-        int py     = sh - panelH - 80;
+        // Dim the scene so this reads as a focused conversation rather than another panel.
+        Gfx.Rect(sb, 0, 0, sw, sh, new Color(0, 0, 0, 100));
 
-        Gfx.Rect(sb, px, py, PanelW, panelH, Theme.PanelBg);
-        Gfx.Border(sb, new Rectangle(px, py, PanelW, panelH), Theme.Gold * 0.85f, 2);
+        int boxW = Math.Min(sw - 160, 820);
+        int bx   = (sw - boxW) / 2;
+        int by   = sh - BoxH - 48;
 
-        // NPC name + mode badge
-        string badge = Mode switch
+        Gfx.Rect(sb, bx, by, boxW, BoxH, Theme.PanelBg);
+        Gfx.Border(sb, new Rectangle(bx, by, boxW, BoxH), Theme.Gold, 2);
+
+        // Speaker nameplate, overlapping the box's top edge like a name tag on a portrait frame —
+        // the one deliberately different touch from the boxy centered sub-panels used elsewhere.
+        var  spSz = Assets.FontNormal.MeasureString(speaker);
+        var  tagR = new Rectangle(bx + 24, by - 18, (int)spSz.X + 32, 34);
+        Gfx.Rect(sb, tagR, Theme.BlueActive);
+        Gfx.Border(sb, tagR, Theme.Gold, 2);
+        Gfx.TextCentered(sb, Assets.FontNormal, speaker, tagR, Theme.GoldSoft);
+
+        DrawWrapped(sb, Assets.FontNormal, text, bx + PadX, by + PadY + 14, boxW - PadX * 2, Theme.Foreground);
+
+        string continueHint = IsLastLine
+            ? WorldDataService.Localize("mono.dialogue.continue")
+            : WorldDataService.Localize("mono.dialogue.next");
+        var hSz = Assets.FontSmall.MeasureString(continueHint);
+        Gfx.Text(sb, Assets.FontSmall, continueHint,
+            new Vector2(bx + boxW - hSz.X - 20, by + BoxH - 24), Theme.ForegroundDim);
+
+        Gfx.Text(sb, Assets.FontSmall, WorldDataService.Localize("mono.dialogue.cancel"),
+            new Vector2(bx + 20, by + BoxH - 24), Theme.ForegroundDim * 0.8f);
+    }
+
+    private static void DrawWrapped(SpriteBatch sb, SpriteFont font, string text, int x, int y, int maxW, Color color)
+    {
+        var words = text.Split(' ');
+        var line  = new System.Text.StringBuilder();
+        float lineW = 0f;
+        float lineH = font.MeasureString("A").Y;
+
+        foreach (var word in words)
         {
-            DialogueMode.QuestAccept => "  [Quest]",
-            DialogueMode.QuestReturn => "  [Return]",
-            _                        => "",
-        };
-        Gfx.Text(sb, Assets.FontMedium, _npcName + badge,
-            new Vector2(px + PadX, py + 10), Theme.GoldSoft);
-
-        Gfx.Rect(sb, px + PadX, py + TitleH - 4, PanelW - PadX * 2, 1, Theme.Gold * 0.4f);
-
-        // Body lines
-        for (int i = 0; i < _lines.Length; i++)
-            Gfx.Text(sb, Assets.FontSmall, _lines[i],
-                new Vector2(px + PadX, py + TitleH + i * LineH + 4), Theme.Foreground);
-
-        // Footer hint
-        string hint = Mode switch
-        {
-            DialogueMode.QuestAccept => "Y  Accept   ESC  Decline",
-            DialogueMode.QuestReturn => "F / ESC  Close",
-            _                        => "F / ESC  Close",
-        };
-        var hSz = Assets.FontSmall.MeasureString(hint);
-        Gfx.Text(sb, Assets.FontSmall, hint,
-            new Vector2(px + PanelW - hSz.X - PadX, py + panelH - FooterH + 10),
-            Theme.ForegroundDim);
-    }
-
-    // ── Line builders ─────────────────────────────────────────────────────────
-
-    private static string[] BuildQuestAcceptLines(Quest q)
-    {
-        var lines = new List<string>();
-        string name = WorldDataService.Localize(q.Name);
-        string desc = WordWrap(WorldDataService.Localize(q.Description), 68);
-        lines.Add(name);
-        lines.Add("");
-        foreach (var l in desc.Split('\n')) lines.Add("  " + l);
-        lines.Add("");
-        lines.Add(BuildObjectiveSummary(q));
-        string reward = $"Reward: {q.RewardXp} XP" + (q.RewardGold > 0 ? $"  {q.RewardGold} Gold" : "");
-        lines.Add(reward);
-        return [.. lines];
-    }
-
-    private static string[] BuildQuestReturnLines(Quest q)
-    {
-        var firstReturn = q.ReturnDialog.FirstOrDefault();
-        string text = firstReturn != null
-            ? WorldDataService.Localize(firstReturn.Text)
-            : "Quest complete!";
-        string reward = $"Reward: {q.RewardXp} XP" + (q.RewardGold > 0 ? $"  {q.RewardGold} Gold" : "");
-        return [WorldDataService.Localize(q.Name), "", "  " + text, "", reward];
-    }
-
-    private static string BuildObjectiveSummary(Quest q)
-    {
-        if (q.RequiredKills.Count == 0 && q.RequiredItems.Count == 0)
-            return "Objective: Speak and return.";
-        var parts = new List<string>();
-        foreach (var (_, amt) in q.RequiredKills)  parts.Add($"Kill x{amt}");
-        foreach (var (id, amt) in q.RequiredItems) parts.Add($"Collect {id} x{amt}");
-        return "Objective: " + string.Join(", ", parts);
-    }
-
-    private static string WordWrap(string text, int maxChars)
-    {
-        if (text.Length <= maxChars) return text;
-        int cut = text.LastIndexOf(' ', maxChars);
-        if (cut <= 0) cut = maxChars;
-        return text[..cut] + "\n" + WordWrap(text[(cut + 1)..], maxChars);
+            float ww = font.MeasureString(word + " ").X;
+            if (lineW + ww > maxW && line.Length > 0)
+            {
+                Gfx.Text(sb, font, line.ToString().TrimEnd(), new Vector2(x, y), color);
+                y += (int)lineH + 4;
+                line.Clear();
+                lineW = 0f;
+            }
+            line.Append(word).Append(' ');
+            lineW += ww;
+        }
+        if (line.Length > 0)
+            Gfx.Text(sb, font, line.ToString().TrimEnd(), new Vector2(x, y), color);
     }
 }

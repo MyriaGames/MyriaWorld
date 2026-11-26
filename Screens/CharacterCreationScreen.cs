@@ -157,7 +157,7 @@ public class CharacterCreationScreen : Screen
         Gfx.Border(sb, new Rectangle(_px, _py, PanW, PanH), Theme.Gold);
 
         // Title
-        string title = "Create Your Character";
+        string title = L("mono.create.title");
         var tSz = Assets.FontMedium.MeasureString(title);
         Gfx.Text(sb, Assets.FontMedium, title,
             new Vector2(_px + (PanW - tSz.X) / 2f, _py + 10), Theme.GoldSoft);
@@ -173,7 +173,7 @@ public class CharacterCreationScreen : Screen
         DrawPreviewColumn(sb);
 
         // ESC hint
-        Gfx.Text(sb, Assets.FontSmall, "ESC — Back",
+        Gfx.Text(sb, Assets.FontSmall, L("mono.create.back_hint"),
             new Vector2(_px + 12, _py + PanH - 22), Theme.ForegroundDim);
 
         sb.End();
@@ -185,7 +185,7 @@ public class CharacterCreationScreen : Screen
         int cy = _py + 52;
 
         // Column header
-        Gfx.Text(sb, Assets.FontNormal, "Race",
+        Gfx.Text(sb, Assets.FontNormal, L("mono.create.race"),
             new Vector2(cx, cy), Theme.ForegroundDim);
         cy += 20;
 
@@ -207,7 +207,7 @@ public class CharacterCreationScreen : Screen
             // Brief stat summary on the same card
             if (RaceProfile.All.TryGetValue(race, out var prof))
             {
-                string stats = $"HP+{prof.BaseHpBonus}  MP+{prof.BaseManaBonus}";
+                string stats = LF("mono.create.race_bonus", prof.BaseHpBonus, prof.BaseManaBonus);
                 Gfx.Text(sb, Assets.FontSmall, stats,
                     new Vector2(cx + 12, cy + 26), Theme.ForegroundDim);
             }
@@ -222,7 +222,7 @@ public class CharacterCreationScreen : Screen
         int startY = _py + 52;
 
         // Column header
-        Gfx.Text(sb, Assets.FontNormal, "Class",
+        Gfx.Text(sb, Assets.FontNormal, L("mono.create.class"),
             new Vector2(startX, startY), Theme.ForegroundDim);
         startY += 20;
 
@@ -251,14 +251,14 @@ public class CharacterCreationScreen : Screen
 
             if (ClassProfile.All.TryGetValue(cls, out var prof))
             {
-                string growth = $"HP/lv +{prof.HpPerLevel}   MP/lv +{prof.ManaPerLevel}";
+                string growth = LF("mono.create.class_growth", prof.HpPerLevel, prof.ManaPerLevel);
                 Gfx.Text(sb, Assets.FontSmall, growth,
                     new Vector2(cx + 10, cy + 32), Theme.ForegroundDim * alpha);
             }
 
             if (forb)
             {
-                string locked = "Restricted";
+                string locked = L("mono.create.restricted");
                 var lSz = Assets.FontSmall.MeasureString(locked);
                 Gfx.Text(sb, Assets.FontSmall, locked,
                     new Vector2(cx + (CardW - lSz.X) / 2f, cy + 50),
@@ -274,12 +274,12 @@ public class CharacterCreationScreen : Screen
         int cw = Col3W - 20;
 
         // Column header
-        Gfx.Text(sb, Assets.FontNormal, "Character",
+        Gfx.Text(sb, Assets.FontNormal, L("mono.create.character"),
             new Vector2(cx, cy), Theme.ForegroundDim);
         cy += 20;
 
         // Name label + text box
-        Gfx.Text(sb, Assets.FontSmall, "Name",
+        Gfx.Text(sb, Assets.FontSmall, L("mono.create.name"),
             new Vector2(cx, cy), Theme.ForegroundDim);
         cy += 16;
         _nameBox.Draw(sb);
@@ -290,16 +290,16 @@ public class CharacterCreationScreen : Screen
         {
             Gfx.Rect(sb, cx, cy, cw, 1, Theme.Gold * 0.3f);
             cy += 6;
-            Gfx.Text(sb, Assets.FontSmall, "Base Stats", new Vector2(cx, cy), Theme.ForegroundDim);
+            Gfx.Text(sb, Assets.FontSmall, L("mono.create.base_stats"), new Vector2(cx, cy), Theme.ForegroundDim);
             cy += 18;
 
             (string key, string label)[] statRows =
             {
-                ("STR", "Strength"),
-                ("DEX", "Dexterity"),
-                ("END", "Endurance"),
-                ("INT", "Intelligence"),
-                ("SPR", "Spirit"),
+                ("STR", L("mono.create.stat.str")),
+                ("DEX", L("mono.create.stat.dex")),
+                ("END", L("mono.create.stat.end")),
+                ("INT", L("mono.create.stat.int")),
+                ("SPR", L("mono.create.stat.spr")),
             };
             foreach (var (key, label) in statRows)
             {
@@ -315,11 +315,11 @@ public class CharacterCreationScreen : Screen
 
             cy += 4;
             Gfx.Text(sb, Assets.FontSmall,
-                $"Base HP   {100 + rp.BaseHpBonus}",
+                LF("mono.create.base_hp", 100 + rp.BaseHpBonus),
                 new Vector2(cx, cy), Theme.Foreground);
             cy += 18;
             Gfx.Text(sb, Assets.FontSmall,
-                $"Base MP   {30 + rp.BaseManaBonus}",
+                LF("mono.create.base_mp", 30 + rp.BaseManaBonus),
                 new Vector2(cx, cy), Theme.Foreground);
             cy += 26;
 
@@ -328,10 +328,10 @@ public class CharacterCreationScreen : Screen
             {
                 Gfx.Rect(sb, cx, cy, cw, 1, Theme.Gold * 0.3f);
                 cy += 6;
-                Gfx.Text(sb, Assets.FontSmall, "Growth per Level", new Vector2(cx, cy), Theme.ForegroundDim);
+                Gfx.Text(sb, Assets.FontSmall, L("mono.create.growth_per_level"), new Vector2(cx, cy), Theme.ForegroundDim);
                 cy += 18;
                 Gfx.Text(sb, Assets.FontSmall,
-                    $"HP +{cp.HpPerLevel}   MP +{cp.ManaPerLevel}",
+                    LF("mono.create.growth_line", cp.HpPerLevel, cp.ManaPerLevel),
                     new Vector2(cx, cy), Theme.Foreground);
                 cy += 18;
 
@@ -361,11 +361,14 @@ public class CharacterCreationScreen : Screen
 
         Gfx.Rect(sb, btn, canCreate ? Theme.BlueActive : Theme.PanelDark);
         Gfx.Border(sb, btn, canCreate ? Theme.Gold : Theme.Gold * 0.25f);
-        Gfx.TextCentered(sb, Assets.FontNormal, "Create Character", btn,
+        Gfx.TextCentered(sb, Assets.FontNormal, L("mono.create.create_button"), btn,
             canCreate ? Theme.GoldSoft : Theme.ForegroundDim * 0.5f);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static string L(string key) => WorldDataService.Localize(key);
+    private static string LF(string key, params object[] args) => WorldDataService.LocalizeFormat(key, args);
 
     private Rectangle CreateButtonRect() =>
         new(_px + Col3X + 10, _py + PanH - 64, Col3W - 20, 50);
@@ -389,18 +392,18 @@ public class CharacterCreationScreen : Screen
     {
         string name = _nameBox.Text.Trim();
 
-        if (name.Length == 0)       { _error = "Enter a name."; return; }
-        if (name.Length > 18)       { _error = "Name too long (max 18)."; return; }
-        if (_selectedRace.Length == 0)  { _error = "Select a race.";  return; }
-        if (_selectedClass.Length == 0) { _error = "Select a class."; return; }
+        if (name.Length == 0)       { _error = L("mono.create.err.name_required"); return; }
+        if (name.Length > 18)       { _error = L("mono.create.err.name_too_long"); return; }
+        if (_selectedRace.Length == 0)  { _error = L("mono.create.err.select_race");  return; }
+        if (_selectedClass.Length == 0) { _error = L("mono.create.err.select_class"); return; }
         if (IsForbidden(_selectedRace, _selectedClass))
         {
-            _error = $"{_selectedClass} is restricted for {_selectedRace}.";
+            _error = LF("mono.create.err.restricted", _selectedClass, _selectedRace);
             return;
         }
         if (LocalSaveService.NameExists(name))
         {
-            _error = $"A character named '{name}' already exists.";
+            _error = LF("mono.create.err.name_exists", name);
             return;
         }
 

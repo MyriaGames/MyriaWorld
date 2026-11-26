@@ -28,27 +28,41 @@ public static class WorldDataService
 
     /// <summary>
     /// Calls <see cref="GameService.InitializeGame()"/> (loads rooms, monsters,
-    /// skills, and all other shared data) then loads the English locale file for
-    /// display-name resolution.  Safe to run on a background thread.
+    /// skills, and all other shared data) then loads the locale file for
+    /// display-name resolution, in the language persisted in <see cref="SettingsService"/>
+    /// (defaults to English).  Safe to run on a background thread.
     /// </summary>
     public static void Load()
     {
         GameService.InitializeGame();
         QuestManager.LoadQuests();
 
+        ReloadLocale(SettingsService.Current.Language);
+
+        IsLoaded = true;
+    }
+
+    /// <summary>
+    /// Reloads just the locale data for <paramref name="lang"/> ("en" or "de") without redoing
+    /// the (expensive, and not language-dependent) game-data load — used when a player switches
+    /// language from SettingsScreen after the game is already running.
+    /// </summary>
+    public static void ReloadLocale(string lang)
+    {
         // Shared Myria.Lib localization system — Npc.ToString() (NPC display names) and other
         // shared-lib code resolve their locale keys through this, independently of the
         // Mono-only _locale dictionary below (which backs WorldDataService.Localize/GetItemName).
-        Myria.Lib.Core.Systems.Localization.Load(Myria.Lib.Core.Systems.Enums.GameLanguage.En);
+        Myria.Lib.Core.Systems.Localization.Load(lang);
 
-        if (File.Exists("Data/locales/en.json"))
+        string path = lang == "de" ? "Data/locales/de.json" : "Data/locales/en.json";
+        if (!File.Exists(path)) path = "Data/locales/en.json";
+
+        if (File.Exists(path))
         {
             _locale = JsonSerializer.Deserialize<Dictionary<string, string>>(
-                          File.ReadAllText("Data/locales/en.json"), _jsonOpts)
+                          File.ReadAllText(path), _jsonOpts)
                       ?? new();
         }
-
-        IsLoaded = true;
     }
 
     /// <summary>
@@ -94,6 +108,10 @@ public static class WorldDataService
         string raw = _locale.TryGetValue(key, out var s) ? s : key;
         return AsciiSafe(raw);
     }
+
+    /// <summary>Localize + string.Format — for keys whose value has {0}/{1} placeholders.</summary>
+    public static string LocalizeFormat(string key, params object[] args)
+        => string.Format(Localize(key), args);
 
     public static bool CanEnter(Character player, Room room)
         => !IsLoaded || RoomService.CanEnterRoom(room, player);

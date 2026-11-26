@@ -80,6 +80,7 @@ public static class LocalSaveService
     {
         string path = FilePath(name);
         if (File.Exists(path)) File.Delete(path);
+        WorldProgressService.Delete(name);
     }
 
     public static bool NameExists(string name) => File.Exists(FilePath(name));

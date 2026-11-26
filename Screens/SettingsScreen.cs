@@ -6,17 +6,20 @@ using Myria.Mono.UI;
 
 namespace Myria.Mono.Screens;
 
-/// <summary>SC3 — Display settings with persist + apply.</summary>
+/// <summary>SC3 — Display, keybindings entry point, and language settings, with persist + apply.</summary>
 public class SettingsScreen : Screen
 {
     // ── Layout ────────────────────────────────────────────────────────────────
     private int _sw, _sh;
-    private const int PanW = 580, PanH = 440;
+    private const int PanW = 580, PanH = 630;
     private int _px, _py;
 
     // ── Working copy of settings (committed on Apply) ─────────────────────────
-    private bool _fullscreen;
-    private int  _resIdx;
+    private bool   _fullscreen;
+    private int    _resIdx;
+    private string _language = "en";
+    private float  _masterVolume = 1f;
+    private bool   _muted;
 
     // ── Feedback flash ────────────────────────────────────────────────────────
     private float  _appliedTimer;
@@ -36,15 +39,21 @@ public class SettingsScreen : Screen
     {
         Reposition();
         // Clone current settings into working copy
-        _fullscreen = SettingsService.Current.Fullscreen;
-        _resIdx     = SettingsService.Current.ResolutionIndex;
+        _fullscreen   = SettingsService.Current.Fullscreen;
+        _resIdx       = SettingsService.Current.ResolutionIndex;
+        _language     = SettingsService.Current.Language;
+        _masterVolume = SettingsService.Current.MasterVolume;
+        _muted        = SettingsService.Current.Muted;
     }
 
     public override void OnEnter()
     {
         Reposition();
         Game1.Instance.IsMouseVisible = true;
-        _prevMouse = Mouse.GetState();
+        _prevMouse    = Mouse.GetState();
+        _language     = SettingsService.Current.Language;
+        _masterVolume = SettingsService.Current.MasterVolume;
+        _muted        = SettingsService.Current.Muted;
     }
 
     private void Reposition()
@@ -85,6 +94,24 @@ public class SettingsScreen : Screen
             if (ResRightRect().Contains(pos))
                 _resIdx = Math.Min(AppSettings.Resolutions.Length - 1, _resIdx + 1);
 
+            // Keybindings
+            if (KeybindingsRect().Contains(pos))
+                ScreenManager.Instance.Navigate(new KeybindingsScreen());
+
+            // Language toggle (English <-> Deutsch)
+            if (LanguageToggleRect().Contains(pos))
+                _language = _language == "de" ? "en" : "de";
+
+            // Volume arrows (10% steps)
+            if (VolumeLeftRect().Contains(pos))
+                _masterVolume = MathF.Round(Math.Max(0f, _masterVolume - 0.1f), 2);
+            if (VolumeRightRect().Contains(pos))
+                _masterVolume = MathF.Round(Math.Min(1f, _masterVolume + 0.1f), 2);
+
+            // Mute toggle
+            if (MuteToggleRect().Contains(pos))
+                _muted = !_muted;
+
             // Apply button
             if (ApplyRect().Contains(pos))
                 ApplySettings();
@@ -110,7 +137,7 @@ public class SettingsScreen : Screen
         Gfx.Border(sb, new Rectangle(_px, _py, PanW, PanH), Theme.Gold);
 
         // Title
-        const string title = "Settings";
+        string title = WorldDataService.Localize("mono.settings.title");
         var tSz = Assets.FontMedium.MeasureString(title);
         Gfx.Text(sb, Assets.FontMedium, title,
             new Vector2(_px + (PanW - tSz.X) / 2f, _py + 12), Theme.GoldSoft);
@@ -118,20 +145,21 @@ public class SettingsScreen : Screen
         int cy = _py + 58;
 
         // ── Display section ───────────────────────────────────────────────────
-        DrawSectionHeader(sb, "Display", cy);
+        DrawSectionHeader(sb, WorldDataService.Localize("mono.settings.section.display"), cy);
         cy += 24;
 
         // Fullscreen row
-        DrawRowLabel(sb, "Fullscreen", cy);
+        DrawRowLabel(sb, WorldDataService.Localize("mono.settings.fullscreen"), cy);
         var ftR = FullscreenToggleRect();
         Gfx.Rect(sb, ftR, _fullscreen ? Theme.BlueActive : Theme.PanelDark);
         Gfx.Border(sb, ftR, Theme.Gold * 0.7f);
-        Gfx.TextCentered(sb, Assets.FontNormal, _fullscreen ? "ON" : "OFF", ftR,
+        Gfx.TextCentered(sb, Assets.FontNormal,
+            WorldDataService.Localize(_fullscreen ? "mono.settings.on" : "mono.settings.off"), ftR,
             _fullscreen ? Theme.GoldSoft : Theme.ForegroundDim);
         cy += RowH + RowGap;
 
         // Resolution row
-        DrawRowLabel(sb, "Resolution", cy);
+        DrawRowLabel(sb, WorldDataService.Localize("mono.settings.resolution"), cy);
         var (_, _, label) = AppSettings.Resolutions[_resIdx];
         DrawArrowButton(sb, ResLeftRect(),  "<", _resIdx > 0);
         DrawArrowButton(sb, ResRightRect(), ">", _resIdx < AppSettings.Resolutions.Length - 1);
@@ -141,23 +169,58 @@ public class SettingsScreen : Screen
             Theme.Foreground);
         cy += RowH + RowGap + 12;
 
-        // ── Audio section (placeholder) ───────────────────────────────────────
-        DrawSectionHeader(sb, "Audio", cy);
+        // ── Controls section ─────────────────────────────────────────────────
+        DrawSectionHeader(sb, WorldDataService.Localize("mono.settings.section.controls"), cy);
         cy += 24;
-        Gfx.Text(sb, Assets.FontNormal, "Audio controls coming in a future update.",
-            new Vector2(_px + 24, cy + 14), Theme.ForegroundDim * 0.5f);
+        DrawRowLabel(sb, WorldDataService.Localize("mono.settings.keybindings"), cy);
+        DrawActionButton(sb, KeybindingsRect(), WorldDataService.Localize("mono.settings.configure"), active: true);
+        cy += RowH + RowGap + 12;
+
+        // ── Language section ─────────────────────────────────────────────────
+        DrawSectionHeader(sb, WorldDataService.Localize("mono.settings.section.language"), cy);
+        cy += 24;
+        var langR = LanguageToggleRect();
+        Gfx.Rect(sb, langR, Theme.PanelDark);
+        Gfx.Border(sb, langR, Theme.Gold * 0.7f);
+        // Language names are shown in their own language regardless of the active UI language.
+        Gfx.TextCentered(sb, Assets.FontNormal, _language == "de" ? "Deutsch" : "English", langR, Theme.Foreground);
+        cy += RowH + RowGap + 12;
+
+        // ── Audio section ────────────────────────────────────────────────────
+        DrawSectionHeader(sb, WorldDataService.Localize("mono.settings.section.audio"), cy);
+        cy += 24;
+
+        // Master volume row
+        DrawRowLabel(sb, WorldDataService.Localize("mono.settings.master_volume"), cy);
+        DrawArrowButton(sb, VolumeLeftRect(),  "<", _masterVolume > 0f);
+        DrawArrowButton(sb, VolumeRightRect(), ">", _masterVolume < 1f);
+        string volLabel = $"{(int)MathF.Round(_masterVolume * 100)}%";
+        var vSz = Assets.FontNormal.MeasureString(volLabel);
+        Gfx.Text(sb, Assets.FontNormal, volLabel,
+            new Vector2(_px + 190 + (240 - vSz.X) / 2f, cy + (RowH - vSz.Y) / 2f),
+            Theme.Foreground);
+        cy += RowH + RowGap;
+
+        // Mute row
+        DrawRowLabel(sb, WorldDataService.Localize("mono.settings.mute"), cy);
+        var muteR = MuteToggleRect();
+        Gfx.Rect(sb, muteR, _muted ? Theme.BlueActive : Theme.PanelDark);
+        Gfx.Border(sb, muteR, Theme.Gold * 0.7f);
+        Gfx.TextCentered(sb, Assets.FontNormal,
+            WorldDataService.Localize(_muted ? "mono.settings.on" : "mono.settings.off"), muteR,
+            _muted ? Theme.GoldSoft : Theme.ForegroundDim);
         cy += RowH + RowGap;
 
         // ── Bottom buttons ────────────────────────────────────────────────────
         Gfx.Rect(sb, _px + 20, _py + PanH - 80, PanW - 40, 1, Theme.Gold * 0.3f);
-        DrawActionButton(sb, ApplyRect(), "Apply & Save", active: true);
-        DrawActionButton(sb, BackRect(),  "Back",         active: true);
+        DrawActionButton(sb, ApplyRect(), WorldDataService.Localize("mono.settings.apply"), active: true);
+        DrawActionButton(sb, BackRect(),  WorldDataService.Localize("mono.settings.back"),  active: true);
 
         // "Applied!" flash
         if (_appliedTimer > 0f)
         {
             float alpha = MathHelper.Clamp(_appliedTimer, 0f, 1f);
-            const string msg = "Settings applied!";
+            string msg = WorldDataService.Localize("mono.settings.applied");
             var mSz = Assets.FontNormal.MeasureString(msg);
             Gfx.Text(sb, Assets.FontNormal, msg,
                 new Vector2(_px + (PanW - mSz.X) / 2f, _py + PanH - 90),
@@ -165,7 +228,7 @@ public class SettingsScreen : Screen
         }
 
         // ESC hint
-        Gfx.Text(sb, Assets.FontSmall, "ESC — Back without saving",
+        Gfx.Text(sb, Assets.FontSmall, WorldDataService.Localize("mono.settings.esc_hint"),
             new Vector2(_px + 14, _py + PanH - 20), Theme.ForegroundDim);
 
         sb.End();
@@ -206,12 +269,29 @@ public class SettingsScreen : Screen
 
     private int Row0Y => _py + 82;
     private int Row1Y => Row0Y + RowH + RowGap;
+    private int Row2Y => Row1Y + RowH + RowGap + 12 + 24;
+    private int Row3Y => Row2Y + RowH + RowGap + 12 + 24;
+    private int AudioHeaderY => Row3Y + RowH + RowGap + 12;
+    private int VolumeRowY   => AudioHeaderY + 24;
+    private int MuteRowY     => VolumeRowY + RowH + RowGap;
 
     private Rectangle FullscreenToggleRect() =>
         new(_px + PanW - 110, Row0Y + (RowH - 36) / 2, 90, 36);
 
     private Rectangle ResLeftRect()  => new(_px + 186, Row1Y + (RowH - 36) / 2, 36, 36);
     private Rectangle ResRightRect() => new(_px + 430, Row1Y + (RowH - 36) / 2, 36, 36);
+
+    private Rectangle KeybindingsRect() =>
+        new(_px + PanW - 190, Row2Y + (RowH - 36) / 2, 166, 36);
+
+    private Rectangle LanguageToggleRect() =>
+        new(_px + PanW - 150, Row3Y + (RowH - 36) / 2, 126, 36);
+
+    private Rectangle VolumeLeftRect()  => new(_px + 186, VolumeRowY + (RowH - 36) / 2, 36, 36);
+    private Rectangle VolumeRightRect() => new(_px + 430, VolumeRowY + (RowH - 36) / 2, 36, 36);
+
+    private Rectangle MuteToggleRect() =>
+        new(_px + PanW - 110, MuteRowY + (RowH - 36) / 2, 90, 36);
 
     private Rectangle ApplyRect() => new(_px + 24,          _py + PanH - 66, 240, 48);
     private Rectangle BackRect()  => new(_px + PanW - 264,  _py + PanH - 66, 240, 48);
@@ -222,8 +302,14 @@ public class SettingsScreen : Screen
     {
         SettingsService.Current.Fullscreen      = _fullscreen;
         SettingsService.Current.ResolutionIndex = _resIdx;
+        bool languageChanged = SettingsService.Current.Language != _language;
+        SettingsService.Current.Language        = _language;
+        SettingsService.Current.MasterVolume    = _masterVolume;
+        SettingsService.Current.Muted           = _muted;
         SettingsService.Save();
         SettingsService.Apply();
+        if (languageChanged) WorldDataService.ReloadLocale(_language);
+        AudioService.SetVolume(_masterVolume, _muted);
 
         // Panel position changes after resolution flip — recompute
         Reposition();

@@ -1,5 +1,6 @@
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
+using Myria.Mono.Services;
 using Myria.Mono.UI;
 
 namespace Myria.Mono.Screens;
@@ -7,6 +8,8 @@ namespace Myria.Mono.Screens;
 public class MainMenuScreen : Screen
 {
     private List<UiButton> _buttons = new();
+    private UiButton _singleCharacterBtn = null!, _loginBtn = null!, _registerBtn = null!,
+                      _settingsBtn = null!, _quitBtn = null!;
 
     // Layout geometry, computed once in LoadContent
     private int _sw, _sh;
@@ -48,25 +51,45 @@ public class MainMenuScreen : Screen
         int btnY = _dividerY + 24;
         int btnH = 54;
 
-        _buttons.Add(new UiButton(new Rectangle(px, btnY, pw, btnH), "Single Character", Assets.FontNormal, OnSingleCharacter));
+        _singleCharacterBtn = new UiButton(new Rectangle(px, btnY, pw, btnH), "", Assets.FontNormal, OnSingleCharacter);
+        _buttons.Add(_singleCharacterBtn);
         btnY += btnH + 10;
 
         // Thin divider #1
         _dividerThin1Y = btnY + 6;
         btnY += 6 + 1 + 16; // top margin + line + bottom margin
 
-        _buttons.Add(new UiButton(new Rectangle(px, btnY, pw, btnH), "Login",    Assets.FontNormal, OnLogin));
+        _loginBtn = new UiButton(new Rectangle(px, btnY, pw, btnH), "", Assets.FontNormal, OnLogin);
+        _buttons.Add(_loginBtn);
         btnY += btnH + 10;
-        _buttons.Add(new UiButton(new Rectangle(px, btnY, pw, btnH), "Register", Assets.FontNormal, OnRegister));
+        _registerBtn = new UiButton(new Rectangle(px, btnY, pw, btnH), "", Assets.FontNormal, OnRegister);
+        _buttons.Add(_registerBtn);
         btnY += btnH + 10;
 
         // Thin divider #2
         _dividerThin2Y = btnY + 6;
         btnY += 6 + 1 + 16;
 
-        _buttons.Add(new UiButton(new Rectangle(px, btnY, pw, btnH), "Settings", Assets.FontNormal, OnSettings));
+        _settingsBtn = new UiButton(new Rectangle(px, btnY, pw, btnH), "", Assets.FontNormal, OnSettings);
+        _buttons.Add(_settingsBtn);
         btnY += btnH + 10;
-        _buttons.Add(new UiButton(new Rectangle(px, btnY, pw, btnH), "Quit",     Assets.FontNormal, OnQuit));
+        _quitBtn = new UiButton(new Rectangle(px, btnY, pw, btnH), "", Assets.FontNormal, OnQuit);
+        _buttons.Add(_quitBtn);
+
+        RefreshLabels();
+    }
+
+    public override void OnEnter() => RefreshLabels();
+
+    // Labels are refreshed on every OnEnter (not just LoadContent, which only runs once) so a
+    // language change made in SettingsScreen is reflected when navigating back here.
+    private void RefreshLabels()
+    {
+        _singleCharacterBtn.Text = WorldDataService.Localize("mono.mainmenu.single_character");
+        _loginBtn.Text           = WorldDataService.Localize("mono.mainmenu.login");
+        _registerBtn.Text        = WorldDataService.Localize("mono.mainmenu.register");
+        _settingsBtn.Text        = WorldDataService.Localize("mono.mainmenu.settings");
+        _quitBtn.Text            = WorldDataService.Localize("mono.mainmenu.quit");
     }
 
     public override void Update(GameTime gt)

@@ -4,6 +4,14 @@ public class AppSettings
 {
     public bool Fullscreen      { get; set; } = false;
     public int  ResolutionIndex { get; set; } = 0;
+    public MonoKeybindings Keybindings { get; set; } = new();
+
+    /// <summary>"en" or "de". See WorldDataService.Load/ReloadLocale.</summary>
+    public string Language { get; set; } = "en";
+
+    /// <summary>0..1 master volume multiplier applied on top of every AudioService.Play() call.</summary>
+    public float MasterVolume { get; set; } = 1f;
+    public bool  Muted        { get; set; } = false;
 
     public static readonly (int W, int H, string Label)[] Resolutions =
     {

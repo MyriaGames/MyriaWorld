@@ -1,6 +1,7 @@
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
+using Myria.Mono.Services;
 using Myria.Mono.UI;
 
 namespace Myria.Mono.Screens;
@@ -79,13 +80,13 @@ public class LoginScreen : Screen
         const int btnGap  = 12;
         int halfW = (pw - btnGap) / 2;
 
-        string actionLabel = _isLogin ? "Login" : "Register";
+        string actionLabel = L(_isLogin ? "mono.mainmenu.login" : "mono.mainmenu.register");
         _btnAction = new UiButton(
             new Rectangle(px, y, halfW, btnH),
             actionLabel, Assets.FontNormal, OnAction);
         _btnCancel = new UiButton(
             new Rectangle(px + halfW + btnGap, y, halfW, btnH),
-            "Cancel", Assets.FontNormal, OnCancel);
+            L("mono.common.cancel"), Assets.FontNormal, OnCancel);
     }
 
     private static int EstimatePanelHeight()
@@ -131,7 +132,7 @@ public class LoginScreen : Screen
         // Circle dot + title
         int dotSize = 26;
         sb.Draw(Assets.Dot, new Rectangle((int)_dotPos.X, (int)_dotPos.Y, dotSize, dotSize), Theme.GoldSoft);
-        string title = _isLogin ? "Login" : "Register";
+        string title = L(_isLogin ? "mono.mainmenu.login" : "mono.mainmenu.register");
         Gfx.Text(sb, Assets.FontMedium, title, _titlePos, Theme.GoldSoft);
 
         // Divider
@@ -143,14 +144,14 @@ public class LoginScreen : Screen
 
         // Username section
         int labelY = _tbUsername.Bounds.Y - Assets.FontNormal.LineSpacing - 6;
-        Gfx.Text(sb, Assets.FontNormal, "Username", new Vector2(px, labelY), Theme.Foreground);
+        Gfx.Text(sb, Assets.FontNormal, L("mono.login.username"), new Vector2(px, labelY), Theme.Foreground);
         _tbUsername.Draw(sb);
         if (_usernameMsg.Length > 0)
             Gfx.Text(sb, Assets.FontSmall, _usernameMsg, new Vector2(px, _tbUsername.Bounds.Bottom + 4), Theme.Error);
 
         // Password section
         labelY = _tbPassword.Bounds.Y - Assets.FontNormal.LineSpacing - 6;
-        Gfx.Text(sb, Assets.FontNormal, "Password", new Vector2(px, labelY), Theme.Foreground);
+        Gfx.Text(sb, Assets.FontNormal, L("mono.login.password"), new Vector2(px, labelY), Theme.Foreground);
         _tbPassword.Draw(sb);
         if (_passwordMsg.Length > 0)
             Gfx.Text(sb, Assets.FontSmall, _passwordMsg, new Vector2(px, _tbPassword.Bounds.Bottom + 4), Theme.Error);
@@ -177,8 +178,8 @@ public class LoginScreen : Screen
         _passwordMsg = "";
         _generalMsg  = "";
 
-        if (_tbUsername.Text.Trim().Length == 0) { _usernameMsg = "Username is required."; return; }
-        if (_tbPassword.Text.Length == 0)        { _passwordMsg = "Password is required.";  return; }
+        if (_tbUsername.Text.Trim().Length == 0) { _usernameMsg = L("mono.login.username_required"); return; }
+        if (_tbPassword.Text.Length == 0)        { _passwordMsg = L("mono.login.password_required");  return; }
 
         if (_isLogin)
             HandleLogin();
@@ -189,14 +190,16 @@ public class LoginScreen : Screen
     private void HandleLogin()
     {
         // TODO: call ServerApiService.LoginAsync then navigate to character selection
-        _generalMsg = "Login not yet implemented.";
+        _generalMsg = L("mono.login.login_not_implemented");
     }
 
     private void HandleRegister()
     {
         // TODO: call ServerApiService.RegisterAsync then navigate to login
-        _generalMsg = "Registration not yet implemented.";
+        _generalMsg = L("mono.login.register_not_implemented");
     }
+
+    private static string L(string key) => WorldDataService.Localize(key);
 
     private void OnCancel() => ScreenManager.Instance.GoBack();
 

@@ -119,7 +119,7 @@ public class CharacterSelectScreen : Screen
         Gfx.Border(sb, new Rectangle(_px, _py, PanW, PanH), Theme.Gold);
 
         // Title
-        const string title = "Select Character";
+        string title = L("mono.select.title");
         var tSz = Assets.FontMedium.MeasureString(title);
         Gfx.Text(sb, Assets.FontMedium, title,
             new Vector2(_px + (PanW - tSz.X) / 2f, _py + 10), Theme.GoldSoft);
@@ -130,7 +130,7 @@ public class CharacterSelectScreen : Screen
         // Character list
         if (_characters.Count == 0)
         {
-            const string empty = "No saved characters.  Create one below.";
+            string empty = L("mono.select.empty");
             var eSz = Assets.FontNormal.MeasureString(empty);
             Gfx.Text(sb, Assets.FontNormal, empty,
                 new Vector2(_px + (PanW - eSz.X) / 2f, _py + ListTopY + 60),
@@ -154,15 +154,15 @@ public class CharacterSelectScreen : Screen
 
         // Bottom button bar
         Gfx.Rect(sb, _px + 20, _py + PanH - 78, PanW - 40, 1, Theme.Gold * 0.3f);
-        DrawActionButton(sb, PlayButtonRect(),   "Play",        _selected >= 0);
-        DrawActionButton(sb, NewButtonRect(),    "New Character", true);
-        DrawActionButton(sb, DeleteButtonRect(), "Delete",      _selected >= 0);
+        DrawActionButton(sb, PlayButtonRect(),   L("mono.select.play"),   _selected >= 0);
+        DrawActionButton(sb, NewButtonRect(),    L("mono.select.new"),    true);
+        DrawActionButton(sb, DeleteButtonRect(), L("mono.select.delete"), _selected >= 0);
 
         // Confirm-delete overlay
         if (_confirmDelete) DrawConfirmDelete(sb);
 
         // ESC hint
-        Gfx.Text(sb, Assets.FontSmall, "ESC — Back   Up/Down — Navigate   Enter — Play",
+        Gfx.Text(sb, Assets.FontSmall, L("mono.select.hint"),
             new Vector2(_px + 14, _py + PanH - 20), Theme.ForegroundDim);
 
         sb.End();
@@ -183,12 +183,12 @@ public class CharacterSelectScreen : Screen
             new Vector2(r.X + 14, r.Y + 10),
             sel ? Theme.GoldSoft : Theme.Foreground);
 
-        string sub = $"Lv. {ch.Level}  {ch.Race}  {ch.Class}";
+        string sub = LF("mono.select.level_line", ch.Level, ch.Race, ch.Class);
         Gfx.Text(sb, Assets.FontSmall, sub,
             new Vector2(r.X + 14, r.Y + 36), Theme.ForegroundDim);
 
         // Level badge (right side)
-        string lvl = $"Lv {ch.Level}";
+        string lvl = LF("mono.select.level_badge", ch.Level);
         var lvSz = Assets.FontNormal.MeasureString(lvl);
         Gfx.Text(sb, Assets.FontNormal, lvl,
             new Vector2(r.Right - lvSz.X - 14, r.Y + 10 + (CardH - 30) / 2f),
@@ -224,14 +224,17 @@ public class CharacterSelectScreen : Screen
         Gfx.Border(sb, new Rectangle(dx, dy, dw, dh), new Color(200, 80, 80));
 
         string name  = _characters[_selected].Name;
-        string msg   = $"Delete '{name}'?  This cannot be undone.";
+        string msg   = LF("mono.select.confirm_delete", name);
         var mSz = Assets.FontSmall.MeasureString(msg);
         Gfx.Text(sb, Assets.FontSmall, msg,
             new Vector2(dx + (dw - mSz.X) / 2f, dy + 20), Theme.Foreground);
 
-        DrawActionButton(sb, ConfirmYesRect(), "Delete", true);
-        DrawActionButton(sb, ConfirmNoRect(),  "Cancel", true);
+        DrawActionButton(sb, ConfirmYesRect(), L("mono.select.delete"),  true);
+        DrawActionButton(sb, ConfirmNoRect(),  L("mono.common.cancel"), true);
     }
+
+    private static string L(string key) => WorldDataService.Localize(key);
+    private static string LF(string key, params object[] args) => WorldDataService.LocalizeFormat(key, args);
 
     // ── Rectangle helpers ─────────────────────────────────────────────────────
 

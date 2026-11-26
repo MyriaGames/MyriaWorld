@@ -23,6 +23,71 @@ public static class AudioService
     private static string               _ambientZone = "";
     private static bool                 _ready;
 
+    // Voice clips loaded from disk (optional per-line dialogue audio, see PlayVoiceClip) — keyed
+    // by path, with a null entry caching "checked, doesn't exist" so a missing file (the normal
+    // case for a purely text-based line) isn't re-stat'd every time that line is shown again.
+    private static readonly Dictionary<string, SoundEffect?> _voiceCache = new();
+
+    private const float AmbientBaseVolume = 0.12f;
+    private static float _masterVolume = 1f;
+    private static bool  _muted;
+
+    // ── Volume ────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Sets the master volume (0..1, clamped) and mute flag applied on top of every Play() call
+    /// and the current ambient loop. Safe to call before Init() — SettingsScreen calls this
+    /// immediately on Apply, and Game1 calls it once at startup from persisted settings.
+    /// </summary>
+    public static void SetVolume(float masterVolume, bool muted)
+    {
+        _masterVolume = Math.Clamp(masterVolume, 0f, 1f);
+        _muted        = muted;
+        if (_ambientInst != null)
+            _ambientInst.Volume = AmbientBaseVolume * EffectiveVolume(1f);
+    }
+
+    /// <summary>Pure so it's testable without a GraphicsDevice: muted forces silence, otherwise
+    /// scales the caller's per-sound volume by the master volume.</summary>
+    public static float EffectiveVolume(float callerVolume)
+        => _muted ? 0f : Math.Clamp(callerVolume, 0f, 1f) * _masterVolume;
+
+    // ── Voice clips (optional per-line dialogue audio) ─────────────────────────
+
+    /// <summary>
+    /// Plays a dialogue line's voice clip if one exists at <paramref name="path"/>, otherwise
+    /// does nothing — dialogue is purely text-based by default, voice acting is opt-in per line
+    /// simply by dropping a .wav file at the expected path (see DialogueOverlay). Never throws:
+    /// a missing or malformed file degrades to silence, same policy as the rest of this class.
+    /// </summary>
+    public static void PlayVoiceClip(string path)
+    {
+        if (!_voiceCache.TryGetValue(path, out var clip))
+        {
+            clip = LoadVoiceClip(path);
+            _voiceCache[path] = clip;
+        }
+        if (clip == null) return;
+
+        float effective = EffectiveVolume(1f);
+        if (effective <= 0f) return;
+        clip.Play(Math.Min(effective, 1f), 0f, 0f);
+    }
+
+    private static SoundEffect? LoadVoiceClip(string path)
+    {
+        if (!File.Exists(path)) return null;
+        try
+        {
+            using var stream = File.OpenRead(path);
+            return SoundEffect.FromStream(stream);
+        }
+        catch
+        {
+            return null; // malformed/unsupported file — treat the line as text-only
+        }
+    }
+
     // ── Lifecycle ─────────────────────────────────────────────────────────────
 
     public static void Init()
@@ -54,8 +119,10 @@ public static class AudioService
     public static void Play(Sfx id, float volume = 1f, float pitch = 0f)
     {
         if (!_ready) return;
+        float effective = EffectiveVolume(volume);
+        if (effective <= 0f) return;
         if (_sfx.TryGetValue(id, out var sfx))
-            sfx.Play(Math.Min(volume, 1f), Math.Clamp(pitch, -1f, 1f), 0f);
+            sfx.Play(Math.Min(effective, 1f), Math.Clamp(pitch, -1f, 1f), 0f);
     }
 
     public static void SetAmbientZone(string terrain)
@@ -72,7 +139,7 @@ public static class AudioService
         var sfx = _ambientSfx[key];
         _ambientInst = sfx.CreateInstance();
         _ambientInst.IsLooped = true;
-        _ambientInst.Volume   = 0.12f;
+        _ambientInst.Volume   = AmbientBaseVolume * EffectiveVolume(1f);
         _ambientInst.Play();
     }
 
@@ -81,7 +148,8 @@ public static class AudioService
         _ambientInst?.Stop(); _ambientInst?.Dispose();
         foreach (var s in _sfx.Values)     s.Dispose();
         foreach (var s in _ambientSfx.Values) s.Dispose();
-        _sfx.Clear(); _ambientSfx.Clear();
+        foreach (var s in _voiceCache.Values) s?.Dispose();
+        _sfx.Clear(); _ambientSfx.Clear(); _voiceCache.Clear();
         _ready = false;
     }
 

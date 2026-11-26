@@ -76,6 +76,12 @@ public class WorldScreen : Screen
     private int      _upgradeIdx    = -1;
     private EquipmentItem[] _upgradeItems = [];
 
+    // FG1: quest accept/turn-in sub-panel. _questTarget is a fresh template (from
+    // QuestManager.GetQuestById) when offering to accept, or the character's live in-progress
+    // instance (from _player.ActiveQuests) when offering to turn in — see AcceptQuest/TurnInQuest.
+    private Quest?   _questTarget   = null;
+    private bool     _questIsReturn = false;
+
     // ── Combat / skills ───────────────────────────────────────────────────────
     private Skill?  _pendingSkill;     // skill queued while auto-moving toward target
     private bool    _autoMoving;
@@ -84,7 +90,10 @@ public class WorldScreen : Screen
     private const float AutoAttackInterval = 1.5f;  // seconds between auto-hits; replace with player stat later
     private readonly Dictionary<string, float> _cooldowns = new();
     private const float GlobalCooldown  = 1.5f;
-    private const float AttackRange     = 2.4f;
+    // Fallback reach when the player's class isn't in ClassProfile.All at all (shouldn't happen
+    // in practice, but a missing/mod-broken class entry shouldn't leave combat unusable). Real
+    // per-class/per-skill reach comes from GetPlayerAttackRange/ResolveSkillRange below.
+    private const float DefaultMeleeRange = 2.4f;
     private const float AoeRadius       = 8f;
 
     // Double-click tracking for auto-attack start
@@ -234,6 +243,10 @@ public class WorldScreen : Screen
         _spawnZones = new MonsterSpawnZones();
         _spawnZones.Build(gd, _navMesh, _heights);
         (_decoVerts, _decoIdx, _buildings, _waypoints) = WorldDecorationSpawner.Build(_navMesh, _heights);
+
+        var progress = Myria.Mono.Services.WorldProgressService.Load(_player.Name);
+        foreach (int room in progress.DiscoveredWaypointRooms) _discoveredWpRooms.Add(room);
+        foreach (int face in progress.VisitedFaces)            _visitedFaces.Add(face);
         _minimapRenderer = new MinimapRenderer();
         _minimapRenderer.Build(gd, _navMesh, _effect);
         _worldMap.Build(gd, _navMesh, _effect, _sw, _sh);
@@ -241,6 +254,13 @@ public class WorldScreen : Screen
 
         BuildCharacterMesh();
         ComputeSkillBarBounds();
+
+        _questLogOverlay.Tracked   += q => _trackedQuest = q;
+        _questLogOverlay.Abandoned += q =>
+        {
+            if (_trackedQuest == q) _trackedQuest = null;
+            AddFloatText(LF("mono.world.quest_abandoned", WorldDataService.Localize(q.Name)), Theme.ForegroundDim);
+        };
 
         _player.LeveledUp += OnLevelUp;
         _player.LeveledUp += (_, e) =>
@@ -277,7 +297,7 @@ public class WorldScreen : Screen
 
     private void OnLevelUp(object? sender, LevelUpEventArgs e)
     {
-        _levelUpMsg   = $"Level Up!  {e.NewLevel}";
+        _levelUpMsg   = LF("mono.world.level_up", e.NewLevel);
         _levelUpTimer = LevelUpBannerTime;
         AudioService.Play(Sfx.LevelUp, 0.85f);
     }
@@ -290,6 +310,62 @@ public class WorldScreen : Screen
         var   kb = Keyboard.GetState();
         var   ms = Mouse.GetState();
 
+        // Quest talking screen — advance/cancel its own way, block everything else while a line
+        // is showing (matches the priority every other blocking panel in this file gets).
+        if (_dialogueOverlay.IsOpen)
+        {
+            var dlgKb = Myria.Mono.Services.SettingsService.Current.Keybindings;
+            bool dlgClicked = ms.LeftButton == ButtonState.Released && _prevMouse.LeftButton == ButtonState.Pressed;
+            if (WasKeyJustPressed(kb, Keys.Escape))
+                _dialogueOverlay.Cancel();
+            else if (KeyBinding.WasJustPressed(kb, _prevKb, dlgKb.Interact)
+                     || WasKeyJustPressed(kb, Keys.Enter) || WasKeyJustPressed(kb, Keys.Space) || dlgClicked)
+                _dialogueOverlay.Advance();
+
+            _prevMouse = ms; _prevKb = kb; return;
+        }
+
+        // Quest log — modal like the other blocking panels; Escape first dismisses its abandon
+        // confirmation, and only closes the journal itself if none was showing.
+        if (_questLogOverlay.IsOpen)
+        {
+            var qlKeys = Myria.Mono.Services.SettingsService.Current.Keybindings;
+            if (WasKeyJustPressed(kb, Keys.Escape))
+            {
+                if (!_questLogOverlay.CancelSubState()) _questLogOverlay.Close();
+            }
+            else if (KeyBinding.WasJustPressed(kb, _prevKb, qlKeys.OpenQuestLog))
+                _questLogOverlay.Close();
+            else
+                _questLogOverlay.Update(ms, _prevMouse);
+
+            _prevMouse = ms; _prevKb = kb; return;
+        }
+
+        _zoneOverlay.Update(dt);
+
+        // Fast travel — click a discovered waypoint on the map; Escape cancels.
+        if (_fastTravel.IsOpen)
+        {
+            if (WasKeyJustPressed(kb, Keys.Escape)) _fastTravel.Close();
+            else _fastTravel.Update(ms, _prevMouse);
+
+            var destination = _fastTravel.ConsumeTravel();
+            if (destination != null) TravelTo(destination);
+
+            _prevMouse = ms; _prevKb = kb; return;
+        }
+
+        // World map — read-only full-screen view; the toggle key or Escape closes it.
+        if (_worldMap.IsOpen)
+        {
+            if (WasKeyJustPressed(kb, Keys.Escape)
+                || KeyBinding.WasJustPressed(kb, _prevKb, Myria.Mono.Services.SettingsService.Current.Keybindings.OpenMap))
+                _worldMap.Close();
+
+            _prevMouse = ms; _prevKb = kb; return;
+        }
+
         // ESC — priority: close inventory → back from sub-panel → close NPC dialog → toggle pause
         if (WasKeyJustPressed(kb, Keys.Escape))
         {
@@ -300,8 +376,9 @@ public class WorldScreen : Screen
             _prevKb = kb; return;
         }
 
-        // F / E — interact with nearby NPC
-        if ((WasKeyJustPressed(kb, Keys.F) || WasKeyJustPressed(kb, Keys.E))
+        // Interact (rebindable) / E (fixed alternate) — talk to nearby NPC
+        var kbb = Myria.Mono.Services.SettingsService.Current.Keybindings;
+        if ((KeyBinding.WasJustPressed(kb, _prevKb, kbb.Interact) || WasKeyJustPressed(kb, Keys.E))
             && _nearbyNpc != null && !_showPause && !_showInventory && _npcDialog == null)
         {
             _npcDialog = _nearbyNpc;
@@ -309,8 +386,38 @@ public class WorldScreen : Screen
             _prevKb = kb; return;
         }
 
-        // G — gather from nearby resource node
-        if (WasKeyJustPressed(kb, Keys.G) && _nearbyNode != null
+        // Interact next to a waypoint (and no NPC to talk to) — open fast travel
+        if (KeyBinding.WasJustPressed(kb, _prevKb, kbb.Interact) && _nearbyNpc == null
+            && !_showPause && !_showInventory && _npcDialog == null && !_isDead)
+        {
+            var wp = NearbyWaypoint();
+            if (wp != null)
+            {
+                _discoveredWpRooms.Add(wp.RoomId);
+                var known = _waypoints.Where(w => _discoveredWpRooms.Contains(w.RoomId)).ToList();
+                _fastTravel.Open(wp.RoomId, known, _worldMap);
+                _prevMouse = ms; _prevKb = kb; return;
+            }
+        }
+
+        // OpenQuestLog (rebindable) — journal of active/completed quests
+        if (KeyBinding.WasJustPressed(kb, _prevKb, kbb.OpenQuestLog)
+            && !_showPause && !_showInventory && _npcDialog == null)
+        {
+            _questLogOverlay.Open(_player, _trackedQuest ?? _player.ActiveQuests.FirstOrDefault());
+            _prevMouse = ms; _prevKb = kb; return;
+        }
+
+        // OpenMap (rebindable) — full-screen world map
+        if (KeyBinding.WasJustPressed(kb, _prevKb, kbb.OpenMap)
+            && !_showPause && !_showInventory && _npcDialog == null)
+        {
+            _worldMap.Toggle();
+            _prevMouse = ms; _prevKb = kb; return;
+        }
+
+        // Gather (rebindable) — gather from nearby resource node
+        if (KeyBinding.WasJustPressed(kb, _prevKb, kbb.Gather) && _nearbyNode != null
             && !_showPause && !_showInventory && _npcDialog == null && !_isDead)
         {
             HandleGather();
@@ -328,8 +435,8 @@ public class WorldScreen : Screen
             _prevMouse = ms; _prevKb = kb; return;
         }
 
-        // F5 — quick-save
-        if (WasKeyJustPressed(kb, Keys.F5))
+        // Quick-save (rebindable)
+        if (KeyBinding.WasJustPressed(kb, _prevKb, kbb.QuickSave))
             QuickSave();
 
         // Pause menu — handle mouse clicks then block everything else
@@ -341,8 +448,8 @@ public class WorldScreen : Screen
             return;
         }
 
-        // I / B — toggle inventory overlay
-        if (WasKeyJustPressed(kb, Keys.I) || WasKeyJustPressed(kb, Keys.B))
+        // ToggleInventory (rebindable) / B (fixed alternate)
+        if (KeyBinding.WasJustPressed(kb, _prevKb, kbb.ToggleInventory) || WasKeyJustPressed(kb, Keys.B))
         {
             _showInventory = !_showInventory;
             _inventoryPage = 0;
@@ -365,24 +472,30 @@ public class WorldScreen : Screen
         if (_isDead)
         {
             _deathTimer -= dt;
-            if (_deathTimer <= 0f || WasKeyJustPressed(kb, Keys.R))
+            if (_deathTimer <= 0f || KeyBinding.WasJustPressed(kb, _prevKb, kbb.Respawn))
                 Respawn();
             _prevKb = kb;
             return;
         }
 
-        // Number keys 1-9: activate skill
-        for (int k = 0; k < Math.Min(_player.Skills.Count, 9); k++)
+        // Skill bar slots 1-9 (rebindable)
+        string[] skillKeys =
         {
-            if (WasKeyJustPressed(kb, Keys.D1 + k))
+            kbb.SkillSlot1, kbb.SkillSlot2, kbb.SkillSlot3,
+            kbb.SkillSlot4, kbb.SkillSlot5, kbb.SkillSlot6,
+            kbb.SkillSlot7, kbb.SkillSlot8, kbb.SkillSlot9,
+        };
+        for (int k = 0; k < Math.Min(_player.Skills.Count, skillKeys.Length); k++)
+        {
+            if (KeyBinding.WasJustPressed(kb, _prevKb, skillKeys[k]))
             {
                 TryActivateSkill(_player.Skills[k]);
                 break;
             }
         }
 
-        // Tab: select nearest alive monster that isn't the current target
-        if (WasKeyJustPressed(kb, Keys.Tab))
+        // SelectTarget (rebindable) — nearest alive monster that isn't the current target
+        if (KeyBinding.WasJustPressed(kb, _prevKb, kbb.SelectTarget))
             SelectNearestTarget();
 
         // ── Mouse ──────────────────────────────────────────────────────────────
@@ -402,10 +515,10 @@ public class WorldScreen : Screen
                         && _prevMouse.LeftButton == ButtonState.Pressed
                         && !IsOverUI(ms.X, ms.Y);
         _prevMouse = ms;
-        bool hasManualInput = kb.IsKeyDown(Keys.W) || kb.IsKeyDown(Keys.Up)
-                           || kb.IsKeyDown(Keys.S) || kb.IsKeyDown(Keys.Down)
-                           || kb.IsKeyDown(Keys.A) || kb.IsKeyDown(Keys.Left)
-                           || kb.IsKeyDown(Keys.D) || kb.IsKeyDown(Keys.Right);
+        bool hasManualInput = KeyBinding.IsDown(kb, kbb.MoveForward)  || kb.IsKeyDown(Keys.Up)
+                           || KeyBinding.IsDown(kb, kbb.MoveBackward) || kb.IsKeyDown(Keys.Down)
+                           || KeyBinding.IsDown(kb, kbb.MoveLeft)     || kb.IsKeyDown(Keys.Left)
+                           || KeyBinding.IsDown(kb, kbb.MoveRight)    || kb.IsKeyDown(Keys.Right);
         if (hasManualInput) _autoAttacking = false;
 
         // ── Movement ──────────────────────────────────────────────────────────
@@ -421,7 +534,7 @@ public class WorldScreen : Screen
                 new Vector3(_pos.X, 0f, _pos.Z),
                 new Vector3(_target.Position.X, 0f, _target.Position.Z));
 
-            if (dist <= AttackRange)
+            if (dist <= ResolveSkillRange(_pendingSkill))
             {
                 ExecuteSkill(_pendingSkill, _target);
                 _autoMoving      = false;
@@ -446,10 +559,10 @@ public class WorldScreen : Screen
             if (hasManualInput)
             {
                 Vector3 move = Vector3.Zero;
-                if (kb.IsKeyDown(Keys.W) || kb.IsKeyDown(Keys.Up))    move += camForward;
-                if (kb.IsKeyDown(Keys.S) || kb.IsKeyDown(Keys.Down))  move -= camForward;
-                if (kb.IsKeyDown(Keys.A) || kb.IsKeyDown(Keys.Left))  move -= camRight;
-                if (kb.IsKeyDown(Keys.D) || kb.IsKeyDown(Keys.Right)) move += camRight;
+                if (KeyBinding.IsDown(kb, kbb.MoveForward)  || kb.IsKeyDown(Keys.Up))    move += camForward;
+                if (KeyBinding.IsDown(kb, kbb.MoveBackward) || kb.IsKeyDown(Keys.Down))  move -= camForward;
+                if (KeyBinding.IsDown(kb, kbb.MoveLeft)     || kb.IsKeyDown(Keys.Left))  move -= camRight;
+                if (KeyBinding.IsDown(kb, kbb.MoveRight)    || kb.IsKeyDown(Keys.Right)) move += camRight;
                 if (move.LengthSquared() > 0.01f) { move.Normalize(); MoveCharacter(move, dt); }
             }
             else if (_autoAttacking && _target is { IsAlive: true })
@@ -458,7 +571,7 @@ public class WorldScreen : Screen
                     new Vector3(_pos.X, 0f, _pos.Z),
                     new Vector3(_target.Position.X, 0f, _target.Position.Z));
 
-                if (dist > AttackRange)
+                if (dist > GetPlayerAttackRange())
                 {
                     Vector3 dir = new Vector3(
                         _target.Position.X - _pos.X, 0f,
@@ -505,7 +618,7 @@ public class WorldScreen : Screen
             {
                 int dmg = Math.Max(1, rawDmg - _player.DefandPhysical());
                 _player.TakeDamage(dmg);
-                AddFloatText($"-{dmg} HP", new Color(200, 80, 60));
+                AddFloatText(LF("mono.world.dmg_hp", dmg), new Color(200, 80, 60));
                 if (_player.CurrentHealth <= 0) TriggerDeath();
             });
 
@@ -529,7 +642,7 @@ public class WorldScreen : Screen
                 {
                     m.PoisonTick = 1f;
                     m.Data.TakeDamage(m.PoisonDamage);
-                    ShowInfo($"Poison -{m.PoisonDamage}", new Color(80, 200, 80));
+                    ShowInfo(LF("mono.world.poison_tick", m.PoisonDamage), new Color(80, 200, 80));
                     if (!m.IsAlive)
                     {
                         _player.GainXp(m.Data.Exp);
@@ -689,8 +802,8 @@ public class WorldScreen : Screen
             if (announce && (enteringUnderground || leavingUnderground))
             {
                 string zoneLabel = enteringUnderground
-                    ? $"Entering {_roomName}"
-                    : "Returning to surface";
+                    ? LF("mono.world.entering", _roomName)
+                    : L("mono.world.returning_surface");
                 _zoneOverlay.Trigger(WorldDataService.AsciiSafe(zoneLabel));
                 AudioService.Play(Sfx.EnterDungeon, 0.7f);
             }
@@ -703,7 +816,7 @@ public class WorldScreen : Screen
         {
             _roomNameTimer = RoomNameTime;
             if (_currentRoom?.HasMonsters == true)
-                AddFloatText("Hostile area", new Color(200, 120, 50));
+                AddFloatText(L("mono.world.hostile_area"), new Color(200, 120, 50));
         }
 
         // Waypoint discovery — auto-discover when entering a city face for the first time
@@ -711,7 +824,7 @@ public class WorldScreen : Screen
         {
             var wp = _waypoints.FirstOrDefault(w => w.RoomId == face.RoomId.Value);
             if (wp != null && _discoveredWpRooms.Add(wp.RoomId))
-                ShowQuestMsg($"Waypoint discovered: {wp.Name}", new Color(100, 180, 255));
+                ShowQuestMsg(LF("mono.world.waypoint_discovered", wp.Name), new Color(100, 180, 255));
         }
 
         // Swap monster list to the current face's pool (spawn if first visit)
@@ -790,13 +903,13 @@ public class WorldScreen : Screen
 
         if (_nearbyNode.IsDepleted)
         {
-            AddFloatText($"{_nearbyNode.Label} depleted today", new Color(160, 140, 100));
+            AddFloatText(LF("mono.world.node_depleted", _nearbyNode.Label), new Color(160, 140, 100));
             return;
         }
 
         if (_nearbyNode.Spot == null || _currentRoom == null)
         {
-            AddFloatText("Nothing to gather here", Theme.ForegroundDim);
+            AddFloatText(L("mono.world.nothing_to_gather"), Theme.ForegroundDim);
             return;
         }
 
@@ -810,18 +923,18 @@ public class WorldScreen : Screen
             case GatherResult.NoTool:
                 string toolHint = _nearbyNode.Type switch
                 {
-                    GatheringType.Ore  => "Requires a pickaxe",
-                    GatheringType.Tree => "Requires a woodcutting axe",
-                    _                  => "Missing required tool",
+                    GatheringType.Ore  => L("mono.world.need_pickaxe"),
+                    GatheringType.Tree => L("mono.world.need_axe"),
+                    _                  => L("mono.world.need_tool"),
                 };
                 AddFloatText(toolHint, new Color(200, 165, 60));
                 break;
             case GatherResult.InventoryFull:
-                AddFloatText("Inventory full", new Color(200, 80, 60));
+                AddFloatText(L("mono.world.inventory_full"), new Color(200, 80, 60));
                 break;
             case GatherResult.Depleted:
             case GatherResult.NoSpots:
-                AddFloatText($"{_nearbyNode.Label} depleted today", new Color(160, 140, 100));
+                AddFloatText(LF("mono.world.node_depleted", _nearbyNode.Label), new Color(160, 140, 100));
                 break;
         }
     }
@@ -887,15 +1000,30 @@ public class WorldScreen : Screen
 
     // ── Skills ────────────────────────────────────────────────────────────────
 
+    /// <summary>
+    /// The player's basic-attack reach — used for auto-attack (which has no Skill object to carry
+    /// its own range) and as the fallback for any skill that doesn't set Skill.Range explicitly.
+    /// Archer/Hunter/the three mage classes get a longer ClassProfile.AttackRange from
+    /// classes.json; everyone else falls back to DefaultMeleeRange if their class is somehow
+    /// missing from the registry entirely.
+    /// </summary>
+    private float GetPlayerAttackRange()
+        => ClassProfile.All.TryGetValue(_player.Class, out var profile) ? profile.AttackRange : DefaultMeleeRange;
+
+    /// <summary>A skill's own Range overrides the class default when set (> 0); most skills leave
+    /// it at 0 and simply inherit whatever their caster's class reach is.</summary>
+    private float ResolveSkillRange(Skill skill)
+        => skill.Range > 0f ? skill.Range : GetPlayerAttackRange();
+
     private void TryActivateSkill(Skill skill)
     {
         if (_cooldowns.ContainsKey(skill.Id))
         {
-            AddFloatText("Not ready", Theme.ForegroundDim); return;
+            AddFloatText(L("mono.world.not_ready"), Theme.ForegroundDim); return;
         }
         if (_player.CurrentMana < skill.ManaCost)
         {
-            AddFloatText("Not enough mana", new Color(60, 120, 210)); return;
+            AddFloatText(L("mono.world.not_enough_mana"), new Color(60, 120, 210)); return;
         }
 
         switch (skill.Target)
@@ -903,12 +1031,12 @@ public class WorldScreen : Screen
             case SkillTarget.SingleEnemy:
                 if (_target == null || !_target.IsAlive)
                 {
-                    AddFloatText("No target", new Color(200, 100, 60)); return;
+                    AddFloatText(L("mono.world.no_target"), new Color(200, 100, 60)); return;
                 }
                 float dist = Vector3.Distance(
                     new Vector3(_pos.X, 0f, _pos.Z),
                     new Vector3(_target.Position.X, 0f, _target.Position.Z));
-                if (dist > AttackRange)
+                if (dist > ResolveSkillRange(skill))
                 {
                     // Queue skill and start auto-moving
                     _pendingSkill = skill;
@@ -939,7 +1067,7 @@ public class WorldScreen : Screen
         {
             case SkillTarget.SingleEnemy when singleTarget is { IsAlive: true }:
             {
-                if (RollMiss(singleTarget)) { ShowInfo("Miss!", new Color(180, 180, 180)); break; }
+                if (RollMiss(singleTarget)) { ShowInfo(L("mono.world.miss"), new Color(180, 180, 180)); break; }
                 int dmg = CalcDamage(skill, singleTarget);
                 singleTarget.Data.TakeDamage(dmg);
                 AddFloatText($"-{dmg}", new Color(220, 80, 80));
@@ -974,7 +1102,7 @@ public class WorldScreen : Screen
                         if (m == _target) _target = null;
                     }
                 }
-                if (hits > 0) AddFloatText($"AoE -{total} ({hits} hit)", new Color(220, 160, 60));
+                if (hits > 0) AddFloatText(LF("mono.world.aoe_hit", total, hits), new Color(220, 160, 60));
                 break;
             }
 
@@ -984,7 +1112,7 @@ public class WorldScreen : Screen
                 {
                     int heal = Math.Max(1, (int)(_player.TotalMagicAttack * skill.ScalingFactor));
                     _player.CurrentHealth = Math.Min(_player.MaxHealth, _player.CurrentHealth + heal);
-                    AddFloatText($"+{heal} HP", new Color(80, 200, 80));
+                    AddFloatText(LF("mono.world.heal_hp", heal), new Color(80, 200, 80));
                 }
                 AudioService.Play(Sfx.SkillCast, 0.6f);
                 break;
@@ -996,7 +1124,7 @@ public class WorldScreen : Screen
     {
         // GM1: XP
         _player.GainXp(m.Data.Exp);
-        AddFloatText($"Defeated! +{m.Data.Exp} EXP", Theme.GoldSoft);
+        AddFloatText(LF("mono.world.defeated", m.Data.Exp), Theme.GoldSoft);
 
         // GM6: Quest kill tracking
         foreach (var quest in _player.ActiveQuests.Where(q =>
@@ -1013,7 +1141,7 @@ public class WorldScreen : Screen
             if (killsDone && itemsDone)
             {
                 quest.Status = Myria.Lib.Core.Systems.Enums.QuestStatus.Completed;
-                AddFloatText($"Quest complete: {quest.Name}", Theme.GoldSoft);
+                AddFloatText(LF("mono.world.quest_complete", WorldDataService.Localize(quest.Name)), Theme.GoldSoft);
             }
         }
 
@@ -1038,7 +1166,7 @@ public class WorldScreen : Screen
 
     private void DoAutoAttack(WorldMonster target)
     {
-        if (RollMiss(target)) { ShowInfo("Miss!", new Color(180, 180, 180)); return; }
+        if (RollMiss(target)) { ShowInfo(L("mono.world.miss"), new Color(180, 180, 180)); return; }
 
         int atk = _player.TotalPhysicalAttack;
         int raw = Math.Max(atk / 5, atk - target.Data.DefandPhysical())
@@ -1071,7 +1199,7 @@ public class WorldScreen : Screen
             if (drop.Gold > 0)
             {
                 _player.Money.TryAdd(drop.Gold);
-                ShowInfo($"+{drop.Gold} Gold", new Color(220, 185, 60));
+                ShowInfo(LF("mono.world.gold_gain", drop.Gold), new Color(220, 185, 60));
                 drop.TakeGold();
             }
 
@@ -1080,7 +1208,7 @@ public class WorldScreen : Screen
                 if (_player.Inventory.AddItem(item, _player))
                 {
                     AudioService.Play(Sfx.PickUp, 0.6f);
-                    ShowInfo($"+ {item.Name}", new Color(180, 220, 120));
+                    ShowInfo($"+ {WorldDataService.GetItemName(item)}", new Color(180, 220, 120));
                     drop.Items.Remove(item);
                 }
             }
@@ -1089,7 +1217,7 @@ public class WorldScreen : Screen
             any = true;
         }
 
-        if (!any) ShowInfo("Nothing nearby", Theme.ForegroundDim);
+        if (!any) ShowInfo(L("mono.world.nothing_nearby"), Theme.ForegroundDim);
     }
 
     private int CalcDamage(Skill skill, WorldMonster target)
@@ -1122,12 +1250,12 @@ public class WorldScreen : Screen
             target.PoisonTimer  = 5f;
             target.PoisonTick   = 1f;
             target.PoisonDamage = Math.Max(1, _player.TotalMagicAttack / 8);
-            ShowInfo("Poisoned!", new Color(60, 200, 60));
+            ShowInfo(L("mono.world.poisoned"), new Color(60, 200, 60));
         }
         else if (skill.Type == SkillType.Physical && Random.Shared.NextSingle() < 0.12f && !target.IsStunned)
         {
             target.StunTimer = 1.8f;
-            ShowInfo("Stunned!", new Color(140, 140, 220));
+            ShowInfo(L("mono.world.stunned"), new Color(140, 140, 220));
         }
     }
 
@@ -1144,6 +1272,32 @@ public class WorldScreen : Screen
         _cooldowns.Clear();
         _floatTexts.Clear();
         _player.ApplyDeathXpPenalty();  // GM5
+    }
+
+    private WorldWaypoint? NearbyWaypoint()
+        => _waypoints.FirstOrDefault(w =>
+            Vector3.Distance(new Vector3(_pos.X, 0f, _pos.Z), new Vector3(w.Position.X, 0f, w.Position.Z))
+            <= WorldWaypoint.InteractRange);
+
+    /// <summary>Teleports the player next to <paramref name="wp"/>. The pillar itself isn't
+    /// walkable, so try a ring of offsets and take the first that lands on the navmesh.</summary>
+    private void TravelTo(WorldWaypoint wp)
+    {
+        var offsets = new[] { new Vector2(0f, 2.2f), new Vector2(2.2f, 0f), new Vector2(-2.2f, 0f), new Vector2(0f, -2.2f), Vector2.Zero };
+        foreach (var o in offsets)
+        {
+            var target = new Vector2(wp.Position.X + o.X, wp.Position.Z + o.Y);
+            int face = _navMesh.FindFaceIndex(target);
+            if (face < 0) continue;
+
+            _pos = new Vector3(target.X, 0f, target.Y);
+            UpdateFace(face, announce: true);
+            _pos.Y = TerrainHeights.GetHeight(_heights, _navMesh, _currentFace, _pos.X, _pos.Z);
+
+            _target = null; _autoAttacking = false; _autoMoving = false; _pendingSkill = null;
+            AddFloatText(LF("mono.world.travelled", wp.Name), new Color(100, 180, 255));
+            return;
+        }
     }
 
     private void Respawn()
@@ -1340,9 +1494,24 @@ public class WorldScreen : Screen
         if (_showInventory)   DrawInventoryOverlay(sb);
         if (_showPause)       DrawPauseOverlay(sb);
         if (_npcDialog != null) DrawNpcDialog(sb);
-        DrawNpcLabels(sb);
-        DrawNodeLabels(sb);
+        _dialogueOverlay.Draw(sb, _sw, _sh);
+        _questLogOverlay.Draw(sb, Myria.Mono.Services.SettingsService.Current.Keybindings.OpenQuestLog);
+        _worldMap.Draw(sb, _sw, _sh, Myria.Mono.Services.SettingsService.Current.Keybindings.OpenMap,
+            _pos, _currentFace, _visitedFaces, _worldNpcs);
+        _fastTravel.Draw(sb, _sw, _sh);
+
+        // World-space name/prompt labels (NPCs, gather nodes) project straight from camera
+        // position with no awareness of open panels — drawing them after inventory/pause/NPC
+        // dialog would put "NpcName" / "[F] Talk" / "[G] Gather" text on top of those panels.
+        // Same gating other nearby-interaction logic already uses elsewhere in this file.
+        if (!_showInventory && !_showPause && _npcDialog == null && !_isDead && !_questLogOverlay.IsOpen && !_worldMap.IsOpen && !_fastTravel.IsOpen)
+        {
+            DrawNpcLabels(sb);
+            DrawNodeLabels(sb);
+        }
+
         DrawSavedFlash(sb);
+        _zoneOverlay.Draw(sb, _sw, _sh);   // fade banner sits on top of everything else
         sb.End();
     }
 
@@ -1416,7 +1585,7 @@ public class WorldScreen : Screen
     private void DrawHud(SpriteBatch sb)
     {
         // ── Character info (top-left) ────────────────────────────────────────────
-        string info = $"{_player.Name}   Lv. {_player.Level}  {_player.Class}   {_player.Money.Balance.BronzeTotal} Gold";
+        string info = LF("mono.world.hud_info", _player.Name, _player.Level, _player.Class, _player.Money.Balance.BronzeTotal);
         Gfx.Rect(sb, 0, 0, (int)Assets.FontNormal.MeasureString(info).X + 28, 40,
             new Color(0, 0, 0, 140));
         Gfx.Text(sb, Assets.FontNormal, info, new Vector2(14, 10), Theme.GoldSoft);
@@ -1446,7 +1615,7 @@ public class WorldScreen : Screen
         {
             int alive      = _monsters.Count(m => m.IsAlive);
             int respawning = _monsters.Count(m => m.IsRespawning);
-            string danger  = $"! HOSTILE  {alive} alive  {respawning} respawning";
+            string danger  = LF("mono.world.hostile_hud", alive, respawning);
             var dSz = Assets.FontSmall.MeasureString(danger);
             Gfx.Rect(sb, 14, 116, (int)dSz.X + 16, 18, new Color(100, 30, 30, 180));
             Gfx.Text(sb, Assets.FontSmall, danger, new Vector2(22, 118), new Color(220, 100, 80));
@@ -1456,7 +1625,7 @@ public class WorldScreen : Screen
         if (_levelUpTimer > 0f)
         {
             float alpha = MathHelper.Clamp(_levelUpTimer, 0f, 1f);
-            string lvMsg = $"Level Up!  Now Level {_levelUpTo}";
+            string lvMsg = LF("mono.world.level_up_now", _levelUpTo);
             var lvSz = Assets.FontMedium.MeasureString(lvMsg);
             int lvY = _sh / 4;
             Gfx.Rect(sb, (int)((_sw - lvSz.X) / 2f) - 28, lvY - 10,
@@ -1488,7 +1657,7 @@ public class WorldScreen : Screen
             }
             else if (_target.IsRespawning)
             {
-                string rt = $"Respawn: {(int)Math.Ceiling(_target.RespawnTimeRemaining)}s";
+                string rt = LF("mono.world.respawn_timer", (int)Math.Ceiling(_target.RespawnTimeRemaining));
                 var rtSz = Assets.FontSmall.MeasureString(rt);
                 Gfx.Text(sb, Assets.FontSmall, rt,
                     new Vector2(px + (panelW - rtSz.X) / 2f, py + 34),
@@ -1547,8 +1716,9 @@ public class WorldScreen : Screen
 
             string? prompt     = null;
             Color   promptCol  = Color.White;
-            if (nearNpc != null)   { prompt = $"F  Talk to {nearNpc.Name}"; promptCol = new Color(80, 200, 120); }
-            else if (nearLoot)     { prompt = "F  Pick up";                 promptCol = Theme.GoldSoft; }
+            if (nearNpc != null)   { prompt = LF("mono.world.talk_to", nearNpc.Name); promptCol = new Color(80, 200, 120); }
+            else if (nearLoot)     { prompt = L("mono.world.pick_up");                 promptCol = Theme.GoldSoft; }
+            else if (NearbyWaypoint() != null) { prompt = L("mono.world.use_waypoint"); promptCol = new Color(100, 180, 255); }
 
             if (prompt != null)
             {
@@ -1565,7 +1735,7 @@ public class WorldScreen : Screen
         if (!_inventoryOpen) DrawSkillBar(sb);
 
         // ── Control hint (very bottom) ────────────────────────────────────────
-        const string hint = "WASD  Move   Tab  Target   1-9  Skills   I  Inventory   F  Talk   G  Gather   F5  Save   ESC  Menu";
+        string hint = L("mono.world.controls_hint");
         var hSz = Assets.FontSmall.MeasureString(hint);
         Gfx.Rect(sb, (int)((_sw - hSz.X) / 2f) - 8, _sh - 28, (int)hSz.X + 16, 22,
             new Color(0, 0, 0, 120));
@@ -1595,13 +1765,13 @@ public class WorldScreen : Screen
             lines.Add(($"  {mobName}: {got}/{req}", got >= req));
         }
         foreach (var (itemId, req) in q.RequiredItems)
-            lines.Add(($"  {itemId} (x{req})", false));
+            lines.Add(($"  {WorldDataService.Localize($"item.{itemId}")} (x{req})", false));
 
         if (lines.Count == 0)
-            lines.Add(("  Return to quest giver", ready));
+            lines.Add((L("mono.world.tracker_return"), ready));
 
         if (ready && q.RequiredKills.Count > 0)
-            lines.Add(("  >> Return to quest giver!", true));
+            lines.Add((L("mono.world.tracker_return_ready"), true));
 
         int panelH = 20 + lines.Count * 16 + 8;
         Gfx.Rect(sb, px, py, panelW, panelH, Theme.PanelBg);
@@ -1682,8 +1852,8 @@ public class WorldScreen : Screen
             // "NO TARGET" label when single-enemy skill has no target
             if (!hasTarget)
             {
-                var noSz = Assets.FontSmall.MeasureString("TARGET");
-                Gfx.Text(sb, Assets.FontSmall, "TARGET",
+                var noSz = Assets.FontSmall.MeasureString(L("mono.world.target_label"));
+                Gfx.Text(sb, Assets.FontSmall, L("mono.world.target_label"),
                     new Vector2(sx + (slotSz - noSz.X) / 2f, barY + slotSz - 28),
                     new Color(200, 80, 50));
             }
@@ -1699,16 +1869,16 @@ public class WorldScreen : Screen
         float cy = _sh / 2f;
 
         // "You Died"
-        var titleSz = Assets.FontMedium.MeasureString("You Died");
-        Gfx.Text(sb, Assets.FontMedium, "You Died",
+        var titleSz = Assets.FontMedium.MeasureString(L("mono.world.you_died"));
+        Gfx.Text(sb, Assets.FontMedium, L("mono.world.you_died"),
             new Vector2(cx - titleSz.X / 2f, cy - 60),
             new Color(210, 50, 50));
 
         // Countdown / prompt
         int secs   = Math.Max(0, (int)Math.Ceiling(_deathTimer));
         string sub = secs > 0
-            ? $"Respawning in {secs}s   -   R to respawn now"
-            : "Respawning...";
+            ? LF("mono.world.respawning_in", secs)
+            : L("mono.world.respawning");
         var subSz = Assets.FontNormal.MeasureString(sub);
         Gfx.Text(sb, Assets.FontNormal, sub,
             new Vector2(cx - subSz.X / 2f, cy),
@@ -1755,7 +1925,7 @@ public class WorldScreen : Screen
             // "Press F" prompt when nearby
             if (isNearby)
             {
-                const string prompt = "[F] Talk";
+                string prompt = L("mono.world.talk_prompt");
                 var pSz = Assets.FontSmall.MeasureString(prompt);
                 float px = screen.X - pSz.X / 2f;
                 float py = ny - pSz.Y - 2f;
@@ -1792,7 +1962,7 @@ public class WorldScreen : Screen
 
             if (isNearby)
             {
-                string prompt = depleted ? "(Depleted)" : "[G] Gather";
+                string prompt = depleted ? L("mono.world.depleted_tag") : L("mono.world.gather_prompt");
                 Color  pc     = depleted ? new Color(160, 140, 100) : Theme.Gold;
                 var    pSz    = Assets.FontSmall.MeasureString(prompt);
                 float  px     = screen.X - pSz.X / 2f;
@@ -1823,7 +1993,7 @@ public class WorldScreen : Screen
         if (closeR.Contains(pos)) { _npcDialog = null; _npcDialogFeedback = ""; _activeService = ""; return; }
 
         // Service buttons
-        var services = _npcDialog.Data.Services;
+        var services = BuildServiceIds(_npcDialog);
         int btnW = 130, btnH = 38, btnGap = 8;
         int rowStartX = px + (panW - (services.Count * (btnW + btnGap) - btnGap)) / 2;
         int btnY = py + 188;
@@ -1836,7 +2006,7 @@ public class WorldScreen : Screen
             {
                 case "heal":
                     _npcDialog.Data.HealingAction(_player);
-                    _npcDialogFeedback      = "You have been healed!";
+                    _npcDialogFeedback      = L("mono.world.healed");
                     _npcDialogFeedbackTimer = 2.5f;
                     break;
                 case "shop_equipment":
@@ -1866,8 +2036,20 @@ public class WorldScreen : Screen
                     _npcDialogFeedback      = "...";
                     _npcDialogFeedbackTimer = 1.5f;
                     break;
+                case var s when s.StartsWith("quest_return:"):
+                {
+                    var active = _player.ActiveQuests.FirstOrDefault(q => q.Id == s["quest_return:".Length..]);
+                    if (active != null) OpenQuestDialogue(active, isReturn: true);
+                    break;
+                }
+                case var s when s.StartsWith("quest:"):
+                {
+                    var template = QuestManager.GetQuestById(s["quest:".Length..]);
+                    if (template != null) OpenQuestDialogue(template, isReturn: false);
+                    break;
+                }
                 default:
-                    _npcDialogFeedback      = $"{ServiceLabel(services[si])} — coming soon.";
+                    _npcDialogFeedback      = LF("mono.world.coming_soon", ServiceLabel(services[si]));
                     _npcDialogFeedbackTimer = 2f;
                     break;
             }
@@ -1879,17 +2061,17 @@ public class WorldScreen : Screen
     {
         if (_npcDialog == null) return;
         string? jobId = _npcDialog.Data.MasterJobId;
-        if (string.IsNullOrEmpty(jobId)) { _npcDialogFeedback = "No job to learn here."; _npcDialogFeedbackTimer = 2f; return; }
-        if (_player.ActiveJobId == jobId) { _npcDialogFeedback = "Already your active job."; _npcDialogFeedbackTimer = 2f; return; }
+        if (string.IsNullOrEmpty(jobId)) { _npcDialogFeedback = L("mono.world.no_job"); _npcDialogFeedbackTimer = 2f; return; }
+        if (_player.ActiveJobId == jobId) { _npcDialogFeedback = L("mono.world.job_already"); _npcDialogFeedbackTimer = 2f; return; }
         if (!JobManager.CanChangeJob(_player))
         {
             int days = (int)JobManager.GetCooldownRemaining(_player).TotalDays + 1;
-            _npcDialogFeedback = $"Job change available in {days}d"; _npcDialogFeedbackTimer = 3f; return;
+            _npcDialogFeedback = LF("mono.world.job_cooldown", days); _npcDialogFeedbackTimer = 3f; return;
         }
         JobManager.SetActiveJob(_player, jobId);
         var job = JobManager.GetById(jobId);
         string name = job?.Name?.Length > 0 ? job.Name : (char.ToUpper(jobId[0]) + jobId[1..]);
-        _npcDialogFeedback = $"Active job: {name}"; _npcDialogFeedbackTimer = 3f;
+        _npcDialogFeedback = LF("mono.world.job_active", name); _npcDialogFeedbackTimer = 3f;
     }
 
     private void HandleSubPanelClick(Point pos)
@@ -1901,6 +2083,7 @@ public class WorldScreen : Screen
             case "class":   HandleClassClick(pos);   break;
             case "craft":   HandleCraftClick(pos);   break;
             case "upgrade": HandleUpgradeClick(pos); break;
+            case "quest":   HandleQuestClick(pos);   break;
         }
     }
 
@@ -1987,12 +2170,12 @@ public class WorldScreen : Screen
         {
             var outcome = CraftExecutionService.Craft(_player, _npcDialog!.Data, recipe.OutputId, _craftQty);
             _npcDialogFeedback = outcome.Success
-                ? $"Crafted x{outcome.Amount} {WorldDataService.Localize($"item.{recipe.OutputId}")}!"
+                ? LF("mono.world.crafted", outcome.Amount, WorldDataService.Localize($"item.{recipe.OutputId}"))
                 : outcome.Reason switch
                 {
-                    "missing_ingredients" => "Not enough materials.",
-                    "inventory_full"      => "Inventory full.",
-                    _                     => "Cannot craft."
+                    "missing_ingredients" => L("mono.world.not_enough_materials"),
+                    "inventory_full"      => L("mono.world.inventory_full"),
+                    _                     => L("mono.world.cannot_craft")
                 };
             _npcDialogFeedbackTimer = 2.5f;
             if (outcome.Success) LoadCraftRecipes(recipe.OutputId);
@@ -2023,16 +2206,106 @@ public class WorldScreen : Screen
             string currentId = item.Id;
             var outcome = CraftExecutionService.Upgrade(_player, _npcDialog!.Data, item);
             _npcDialogFeedback = outcome.Success
-                ? $"{WorldDataService.Localize($"item.{item.Id}")} upgraded to +{outcome.UpgradeLevel}!"
+                ? LF("mono.world.upgraded", WorldDataService.Localize($"item.{item.Id}"), outcome.UpgradeLevel)
                 : outcome.Reason switch
                 {
-                    "knowledge_required" => "Knowledge level too low.",
-                    "missing_materials"  => "Not enough materials.",
-                    _                    => "Cannot upgrade."
+                    "knowledge_required" => L("mono.world.knowledge_low"),
+                    "missing_materials"  => L("mono.world.not_enough_materials"),
+                    _                    => L("mono.world.cannot_upgrade")
                 };
             _npcDialogFeedbackTimer = 2.5f;
             if (outcome.Success) LoadUpgradeItems(currentId);
         }
+    }
+
+    /// <summary>
+    /// FG1 follow-up: quests were jumping straight to the objective/reward summary panel,
+    /// skipping the authored AcceptDialog/ReturnDialog conversation entirely. This walks those
+    /// lines one at a time on the dedicated "talking screen" (DialogueOverlay) first — a quest
+    /// with no authored lines (AcceptDialog/ReturnDialog empty) falls straight through to the
+    /// summary panel exactly as before, via DialogueOverlay.Open's own empty-list fallback.
+    /// </summary>
+    private void OpenQuestDialogue(Quest quest, bool isReturn)
+    {
+        string npcName = _npcDialog?.DisplayName ?? "";
+        var    lines   = isReturn ? quest.ReturnDialog : quest.AcceptDialog;
+        string voiceCtx = $"{quest.Id}_{(isReturn ? "return" : "accept")}";
+
+        _dialogueOverlay.Open(npcName, lines, voiceCtx,
+            onFinished: () =>
+            {
+                _activeService = "quest";
+                _questIsReturn = isReturn;
+                _questTarget   = quest;
+            });
+    }
+
+    private void HandleQuestClick(Point pos)
+    {
+        const int W = 460, H = 340;
+        int px = (_sw - W) / 2, py = (_sh - H) / 2;
+
+        if (new Rectangle(px + W / 2 - 60, py + H - 46, 120, 36).Contains(pos))
+        { _activeService = ""; _questTarget = null; return; }
+
+        if (_questTarget == null) return;
+        if (!new Rectangle(px + W - 150, py + H - 46, 130, 36).Contains(pos)) return;
+
+        if (_questIsReturn) TurnInQuest(_questTarget);
+        else                AcceptQuest(_questTarget);
+
+        _activeService = "";
+        _questTarget   = null;
+    }
+
+    /// <summary>Mirrors Console's OfferQuestAcceptance / Wpf's ExecuteQuestAction accept branch —
+    /// <paramref name="template"/> is the shared quest definition (never mutated directly), so a
+    /// fresh Clone() becomes the character's own progress-tracking instance.</summary>
+    private void AcceptQuest(Quest template)
+    {
+        if (_player.ActiveQuests.Any(q => q.Id == template.Id)) return;
+
+        var clone = template.Clone();
+        clone.Status = clone.IsTalkOnly ? QuestStatus.Completed : QuestStatus.InProgress;
+        clone.GrantAcceptItems(_player);
+        _player.ActiveQuests.Add(clone);
+
+        _npcDialogFeedback      = LF("mono.world.quest_accepted", WorldDataService.Localize(clone.Name));
+        _npcDialogFeedbackTimer = 3f;
+    }
+
+    /// <summary>Mirrors Console's OfferQuestReturns / Wpf's ExecuteQuestAction return branch —
+    /// <paramref name="active"/> must be the character's own live instance (from
+    /// _player.ActiveQuests), not a template, since its Status/progress get mutated here.</summary>
+    private void TurnInQuest(Quest active)
+    {
+        var real = _player.ActiveQuests.FirstOrDefault(q => q.Id == active.Id);
+        if (real == null) return;
+
+        real.GrantRewards(_player);
+
+        if (real.IsRepeatable)
+        {
+            if (!_player.RepeatableQuestRecords.TryGetValue(real.Id, out var record))
+            {
+                record = new RepeatRecord();
+                _player.RepeatableQuestRecords[real.Id] = record;
+            }
+            if (record.LastCompletionDate?.Date != DateTime.Today) record.CompletionsToday = 0;
+            record.TimesCompleted++;
+            record.CompletionsToday++;
+            record.LastCompletionDate = DateTime.Now;
+            _player.ActiveQuests.Remove(real);
+        }
+        else
+        {
+            real.Status = QuestStatus.Returned;
+            _player.CompletedQuests.Add(real);
+            _player.ActiveQuests.Remove(real);
+        }
+
+        _npcDialogFeedback      = LF("mono.world.quest_turned_in", WorldDataService.Localize(real.Name));
+        _npcDialogFeedbackTimer = 3f;
     }
 
     private void HandleShopClick(Point pos)
@@ -2056,11 +2329,11 @@ public class WorldScreen : Screen
             && new Rectangle(dx, py + 300, 120, 36).Contains(pos))
         {
             var result = _npcDialog.Data.BuyItem(_player, items[_shopItemIdx]);
-            _npcDialogFeedback = result.Success ? "Purchased!" : result.MessageKey switch
+            _npcDialogFeedback = result.Success ? L("mono.world.purchased") : result.MessageKey switch
             {
-                "npc.action.buy.notEnoughMoney" => "Not enough money.",
-                "npc.action.buy.inventoryFull"  => "Inventory full.",
-                _                               => "Cannot purchase."
+                "npc.action.buy.notEnoughMoney" => L("mono.world.not_enough_money"),
+                "npc.action.buy.inventoryFull"  => L("mono.world.inventory_full"),
+                _                               => L("mono.world.cannot_purchase")
             };
             _npcDialogFeedbackTimer = 2.5f;
         }
@@ -2091,7 +2364,7 @@ public class WorldScreen : Screen
             {
                 int val = JobManager.GetSellValue(item, _player);
                 var r   = _npcDialog!.Data.SellItem(_player, item, 1);
-                _npcDialogFeedback = r.Success ? $"Sold! +{val} bronze" : "Cannot sell.";
+                _npcDialogFeedback = r.Success ? LF("mono.world.sold", val) : L("mono.world.cannot_sell");
                 _npcDialogFeedbackTimer = 2.5f;
                 _sellItemIdx = Math.Min(_sellItemIdx, Math.Max(0, _player.Inventory.Items.Count - 1));
             }
@@ -2100,7 +2373,7 @@ public class WorldScreen : Screen
             {
                 int total = JobManager.GetSellValue(item, _player) * item.StackSize;
                 var r     = _npcDialog!.Data.SellItem(_player, item, item.StackSize);
-                _npcDialogFeedback = r.Success ? $"Sold all! +{total} bronze" : "Cannot sell.";
+                _npcDialogFeedback = r.Success ? LF("mono.world.sold_all", total) : L("mono.world.cannot_sell");
                 _npcDialogFeedbackTimer = 2.5f;
                 _sellItemIdx = Math.Min(_sellItemIdx, Math.Max(0, _player.Inventory.Items.Count - 1));
             }
@@ -2133,14 +2406,14 @@ public class WorldScreen : Screen
                 if (ok)
                 {
                     WorldDataService.PrepareCharacter(_player);
-                    _npcDialogFeedback = $"Class changed to {selCls}!";
+                    _npcDialogFeedback = LF("mono.world.class_changed", selCls);
                 }
                 else
                 {
                     var rem = ClassManager.GetClassChangeCooldownRemaining(_player);
                     _npcDialogFeedback = rem > TimeSpan.Zero
-                        ? $"Cooldown: {(int)rem.TotalDays + 1} days"
-                        : "Cannot change class.";
+                        ? LF("mono.world.class_cooldown", (int)rem.TotalDays + 1)
+                        : L("mono.world.cannot_change_class");
                 }
                 _npcDialogFeedbackTimer = 3f;
             }
@@ -2150,11 +2423,15 @@ public class WorldScreen : Screen
     private void DrawNpcDialog(SpriteBatch sb)
     {
         if (_npcDialog == null) return;
+        // The quest talking screen takes over the scene on its own (see _dialogueOverlay.Draw in
+        // Draw()) — hide the button panel underneath instead of layering it behind the dialogue box.
+        if (_dialogueOverlay.IsOpen) return;
         if (_activeService == "shop")    { DrawShopPanel(sb);    return; }
         if (_activeService == "sell")    { DrawSellPanel(sb);    return; }
         if (_activeService == "class")   { DrawClassPanel(sb);   return; }
         if (_activeService == "craft")   { DrawCraftPanel(sb);   return; }
         if (_activeService == "upgrade") { DrawUpgradePanel(sb); return; }
+        if (_activeService == "quest")   { DrawQuestPanel(sb);   return; }
 
         const int panW = 460, panH = 320;
         int px = (_sw - panW) / 2;
@@ -2175,7 +2452,7 @@ public class WorldScreen : Screen
         // Description (word-wrap to ~panW-50 px)
         string desc = _npcDialog.Description.Length > 0
             ? _npcDialog.Description
-            : "(Nothing to say)";
+            : L("mono.world.nothing_to_say");
         DrawWrapped(sb, Assets.FontSmall, desc, px + 24, py + 56, panW - 48, Theme.Foreground);
 
         // Feedback message
@@ -2191,7 +2468,7 @@ public class WorldScreen : Screen
         Gfx.Rect(sb, px + 20, py + 178, panW - 40, 1, Theme.Gold * 0.25f);
 
         // Service buttons
-        var services = _npcDialog.Data.Services;
+        var services = BuildServiceIds(_npcDialog);
         int btnW = 130, btnH = 38, btnGap = 8;
         int totalBtns = services.Count;
         int rowStartX = px + (panW - (totalBtns * (btnW + btnGap) - btnGap)) / 2;
@@ -2213,11 +2490,11 @@ public class WorldScreen : Screen
         bool cov = closeR.Contains(hover);
         Gfx.Rect(sb, closeR, cov ? Theme.NavHover : Theme.PanelDark);
         Gfx.Border(sb, closeR, Theme.Gold * (cov ? 0.85f : 0.4f));
-        Gfx.TextCentered(sb, Assets.FontNormal, "Close", closeR,
+        Gfx.TextCentered(sb, Assets.FontNormal, L("mono.common.close"), closeR,
             cov ? Theme.GoldSoft : Theme.ForegroundDim);
 
         // ESC hint
-        Gfx.Text(sb, Assets.FontSmall, "ESC to close",
+        Gfx.Text(sb, Assets.FontSmall, L("mono.world.esc_close"),
             new Vector2(px + 10, py + panH - 18), Theme.ForegroundDim * 0.6f);
     }
 
@@ -2247,7 +2524,7 @@ public class WorldScreen : Screen
         var hover = Mouse.GetState().Position;
 
         if (items.Count == 0)
-        { Gfx.Text(sb, Assets.FontSmall, "Nothing here.", new Vector2(px + listX + 4, py + listY + 4), Theme.ForegroundDim); }
+        { Gfx.Text(sb, Assets.FontSmall, L("mono.world.nothing_here"), new Vector2(px + listX + 4, py + listY + 4), Theme.ForegroundDim); }
 
         for (int i = 0; i < visRows; i++)
         {
@@ -2270,7 +2547,7 @@ public class WorldScreen : Screen
 
         if (items.Count > visRows)
         {
-            string pg = $"pg.dn/up  ({scroll + 1}-{Math.Min(scroll + visRows, items.Count)}/{items.Count})";
+            string pg = LF("mono.world.page_hint", scroll + 1, Math.Min(scroll + visRows, items.Count), items.Count);
             Gfx.Text(sb, Assets.FontSmall, pg, new Vector2(px + listX, py + listY + visRows * rowH + 2), Theme.ForegroundDim * 0.7f);
         }
 
@@ -2284,8 +2561,8 @@ public class WorldScreen : Screen
         bool backOv = backR.Contains(Mouse.GetState().Position);
         Gfx.Rect(sb, backR, backOv ? Theme.NavHover : Theme.PanelDark);
         Gfx.Border(sb, backR, Theme.Gold * (backOv ? 0.85f : 0.35f));
-        Gfx.TextCentered(sb, Assets.FontNormal, "Back", backR, backOv ? Theme.GoldSoft : Theme.ForegroundDim);
-        Gfx.Text(sb, Assets.FontSmall, "ESC to close", new Vector2(px + 10, py + H - 14), Theme.ForegroundDim * 0.6f);
+        Gfx.TextCentered(sb, Assets.FontNormal, L("mono.common.back"), backR, backOv ? Theme.GoldSoft : Theme.ForegroundDim);
+        Gfx.Text(sb, Assets.FontSmall, L("mono.world.esc_close"), new Vector2(px + 10, py + H - 14), Theme.ForegroundDim * 0.6f);
     }
 
     private void DrawShopPanel(SpriteBatch sb)
@@ -2296,7 +2573,7 @@ public class WorldScreen : Screen
         int dx = px + 272;
 
         DrawSubPanelFrame(sb, px, py, W, H,
-            $"{_npcDialog.DisplayName}  -  Equipment",
+            LF("mono.world.title_equipment", _npcDialog.DisplayName),
             _player.Money.Balance.ToString("C", null));
 
         var items = _npcDialog.Data.ItemRefs;
@@ -2320,9 +2597,9 @@ public class WorldScreen : Screen
             { DrawWrapped(sb, Assets.FontSmall, sel.Description, dx, dy, 270, Theme.Foreground * 0.85f); }
 
             dy = py + 210;
-            Gfx.Text(sb, Assets.FontSmall, $"Price:   {sel.BuyPrice} bronze", new Vector2(dx, dy), Theme.Foreground); dy += 20;
+            Gfx.Text(sb, Assets.FontSmall, LF("mono.world.price", sel.BuyPrice), new Vector2(dx, dy), Theme.Foreground); dy += 20;
             bool canAfford = _player.Money.CanAfford(sel.BuyPrice);
-            Gfx.Text(sb, Assets.FontSmall, canAfford ? $"Balance: {_player.Money.Balance:C}" : "Not enough money",
+            Gfx.Text(sb, Assets.FontSmall, canAfford ? LF("mono.world.balance", _player.Money.Balance.ToString("C", null)) : L("mono.world.not_enough_money"),
                 new Vector2(dx, dy), canAfford ? Theme.ForegroundDim : new Color(200, 80, 60));
 
             if (_npcDialogFeedbackTimer > 0f)
@@ -2335,12 +2612,12 @@ public class WorldScreen : Screen
             bool buyOv = buyR.Contains(Mouse.GetState().Position) && canAfford;
             Gfx.Rect(sb, buyR, canAfford ? (buyOv ? Theme.NavHover : Theme.PanelDark) : new Color(28, 24, 32, 200));
             Gfx.Border(sb, buyR, Theme.Gold * (canAfford ? (buyOv ? 0.9f : 0.5f) : 0.2f));
-            Gfx.TextCentered(sb, Assets.FontNormal, "Buy", buyR,
+            Gfx.TextCentered(sb, Assets.FontNormal, L("mono.world.buy"), buyR,
                 canAfford ? (buyOv ? Theme.GoldSoft : Theme.Foreground) : Theme.ForegroundDim);
         }
         else
         {
-            Gfx.Text(sb, Assets.FontSmall, "Select an item.", new Vector2(dx, dy + 10), Theme.ForegroundDim);
+            Gfx.Text(sb, Assets.FontSmall, L("mono.world.select_item"), new Vector2(dx, dy + 10), Theme.ForegroundDim);
         }
 
         DrawSubPanelBack(sb, px, py, W, H);
@@ -2354,7 +2631,7 @@ public class WorldScreen : Screen
         int dx = px + 272;
 
         DrawSubPanelFrame(sb, px, py, W, H,
-            $"{_npcDialog.DisplayName}  -  Sell Items",
+            LF("mono.world.title_sell", _npcDialog.DisplayName),
             _player.Money.Balance.ToString("C", null));
 
         var items = _player.Inventory.Items;
@@ -2378,8 +2655,8 @@ public class WorldScreen : Screen
 
             int sv = JobManager.GetSellValue(item, _player);
             dy = py + 210;
-            Gfx.Text(sb, Assets.FontSmall, $"Sell value: {sv} bronze each", new Vector2(dx, dy), Theme.Foreground); dy += 20;
-            Gfx.Text(sb, Assets.FontSmall, $"Stack: {item.StackSize}  Total: {sv * item.StackSize} br",
+            Gfx.Text(sb, Assets.FontSmall, LF("mono.world.sell_value", sv), new Vector2(dx, dy), Theme.Foreground); dy += 20;
+            Gfx.Text(sb, Assets.FontSmall, LF("mono.world.sell_stack", item.StackSize, sv * item.StackSize),
                 new Vector2(dx, dy), Theme.ForegroundDim);
 
             if (_npcDialogFeedbackTimer > 0f)
@@ -2394,7 +2671,7 @@ public class WorldScreen : Screen
             bool s1ov = s1R.Contains(hover);
             Gfx.Rect(sb, s1R, s1ov ? Theme.NavHover : Theme.PanelDark);
             Gfx.Border(sb, s1R, Theme.Gold * (s1ov ? 0.85f : 0.4f));
-            Gfx.TextCentered(sb, Assets.FontSmall, "Sell 1", s1R, s1ov ? Theme.GoldSoft : Theme.Foreground);
+            Gfx.TextCentered(sb, Assets.FontSmall, L("mono.world.sell_one"), s1R, s1ov ? Theme.GoldSoft : Theme.Foreground);
             // Sell All
             if (item.StackSize > 1)
             {
@@ -2402,12 +2679,12 @@ public class WorldScreen : Screen
                 bool saov = saR.Contains(hover);
                 Gfx.Rect(sb, saR, saov ? Theme.NavHover : Theme.PanelDark);
                 Gfx.Border(sb, saR, Theme.Gold * (saov ? 0.85f : 0.4f));
-                Gfx.TextCentered(sb, Assets.FontSmall, "Sell All", saR, saov ? Theme.GoldSoft : Theme.Foreground);
+                Gfx.TextCentered(sb, Assets.FontSmall, L("mono.world.sell_all"), saR, saov ? Theme.GoldSoft : Theme.Foreground);
             }
         }
         else
         {
-            Gfx.Text(sb, Assets.FontSmall, items.Count == 0 ? "Inventory is empty." : "Select an item to sell.",
+            Gfx.Text(sb, Assets.FontSmall, items.Count == 0 ? L("mono.world.inventory_empty") : L("mono.world.select_to_sell"),
                 new Vector2(dx, dy + 10), Theme.ForegroundDim);
         }
 
@@ -2421,7 +2698,7 @@ public class WorldScreen : Screen
         int px = (_sw - W) / 2, py = (_sh - H) / 2;
         int dx = px + 272;
 
-        DrawSubPanelFrame(sb, px, py, W, H, $"{_npcDialog.DisplayName}  -  Change Class");
+        DrawSubPanelFrame(sb, px, py, W, H, LF("mono.world.title_class", _npcDialog.DisplayName));
 
         DrawSubPanelList(sb, px, py, _classChoices, _classScroll, _classIdx,
             cls =>
@@ -2434,10 +2711,10 @@ public class WorldScreen : Screen
 
         // Detail pane
         int dy = py + 52;
-        Gfx.Text(sb, Assets.FontSmall, "Current class:", new Vector2(dx, dy), Theme.ForegroundDim); dy += 18;
+        Gfx.Text(sb, Assets.FontSmall, L("mono.world.current_class"), new Vector2(dx, dy), Theme.ForegroundDim); dy += 18;
         Gfx.Text(sb, Assets.FontNormal, _player.Class, new Vector2(dx, dy), Theme.GoldSoft); dy += 26;
-        Gfx.Text(sb, Assets.FontSmall, $"Group: {ClassManager.GetClassGroup(_player.Class)}", new Vector2(dx, dy), Theme.ForegroundDim); dy += 18;
-        Gfx.Text(sb, Assets.FontSmall, $"Level: {ClassManager.GetClassLevel(_player, _player.Class)}", new Vector2(dx, dy), Theme.ForegroundDim);
+        Gfx.Text(sb, Assets.FontSmall, LF("mono.world.group", ClassManager.GetClassGroup(_player.Class)), new Vector2(dx, dy), Theme.ForegroundDim); dy += 18;
+        Gfx.Text(sb, Assets.FontSmall, LF("mono.world.level", ClassManager.GetClassLevel(_player, _player.Class)), new Vector2(dx, dy), Theme.ForegroundDim);
 
         if (_classIdx >= 0 && _classIdx < _classChoices.Length)
         {
@@ -2445,10 +2722,10 @@ public class WorldScreen : Screen
             bool   isSame = selCls.Equals(_player.Class, StringComparison.OrdinalIgnoreCase);
             dy = py + 165;
             Gfx.Rect(sb, dx - 4, dy, W - 272 - 8, 1, Theme.Gold * 0.25f); dy += 8;
-            Gfx.Text(sb, Assets.FontSmall, "Selected:", new Vector2(dx, dy), Theme.ForegroundDim); dy += 18;
+            Gfx.Text(sb, Assets.FontSmall, L("mono.world.selected"), new Vector2(dx, dy), Theme.ForegroundDim); dy += 18;
             Gfx.Text(sb, Assets.FontNormal, selCls, new Vector2(dx, dy), Theme.Foreground); dy += 24;
-            Gfx.Text(sb, Assets.FontSmall, $"Group: {ClassManager.GetClassGroup(selCls)}", new Vector2(dx, dy), Theme.ForegroundDim); dy += 18;
-            Gfx.Text(sb, Assets.FontSmall, $"Level in class: {ClassManager.GetClassLevel(_player, selCls)}", new Vector2(dx, dy), Theme.ForegroundDim);
+            Gfx.Text(sb, Assets.FontSmall, LF("mono.world.group", ClassManager.GetClassGroup(selCls)), new Vector2(dx, dy), Theme.ForegroundDim); dy += 18;
+            Gfx.Text(sb, Assets.FontSmall, LF("mono.world.level_in_class", ClassManager.GetClassLevel(_player, selCls)), new Vector2(dx, dy), Theme.ForegroundDim);
 
             if (_npcDialogFeedbackTimer > 0f)
             {
@@ -2457,7 +2734,7 @@ public class WorldScreen : Screen
             }
 
             bool canChange = !isSame && ClassManager.CanChangeClass(_player);
-            string btnLbl = isSame ? "Current class" : (canChange ? "Change Class" : "On cooldown");
+            string btnLbl = isSame ? L("mono.world.class_btn_current") : (canChange ? L("mono.world.class_btn_change") : L("mono.world.class_btn_cooldown"));
             var chR  = new Rectangle(dx, py + H - 94, 160, 36);
             bool chOv = chR.Contains(Mouse.GetState().Position) && canChange;
             Gfx.Rect(sb, chR, canChange ? (chOv ? Theme.NavHover : Theme.PanelDark) : new Color(28, 24, 32, 200));
@@ -2468,13 +2745,13 @@ public class WorldScreen : Screen
             {
                 var rem = ClassManager.GetClassChangeCooldownRemaining(_player);
                 if (rem > TimeSpan.Zero)
-                    Gfx.Text(sb, Assets.FontSmall, $"Ready in {(int)rem.TotalDays + 1}d",
+                    Gfx.Text(sb, Assets.FontSmall, LF("mono.world.ready_in", (int)rem.TotalDays + 1),
                         new Vector2(dx, py + H - 52), Theme.ForegroundDim);
             }
         }
         else
         {
-            Gfx.Text(sb, Assets.FontSmall, "Select a class.", new Vector2(dx, dy + 20), Theme.ForegroundDim);
+            Gfx.Text(sb, Assets.FontSmall, L("mono.world.select_class"), new Vector2(dx, dy + 20), Theme.ForegroundDim);
         }
 
         DrawSubPanelBack(sb, px, py, W, H);
@@ -2487,7 +2764,7 @@ public class WorldScreen : Screen
         int px = (_sw - W) / 2, py = (_sh - H) / 2;
         int dx = px + 272;
 
-        DrawSubPanelFrame(sb, px, py, W, H, $"{_npcDialog.DisplayName}  -  Craft");
+        DrawSubPanelFrame(sb, px, py, W, H, LF("mono.world.title_craft", _npcDialog.DisplayName));
 
         DrawSubPanelList(sb, px, py, _craftRecipes, _craftScroll, _craftIdx,
             r =>
@@ -2504,20 +2781,20 @@ public class WorldScreen : Screen
             string dname = WorldDataService.Localize($"item.{recipe.OutputId}");
             Gfx.Text(sb, Assets.FontNormal, dname, new Vector2(dx, dy), Theme.GoldSoft); dy += 26;
 
-            Gfx.Text(sb, Assets.FontSmall, "Ingredients:", new Vector2(dx, dy), Theme.ForegroundDim); dy += 18;
+            Gfx.Text(sb, Assets.FontSmall, L("mono.world.ingredients"), new Vector2(dx, dy), Theme.ForegroundDim); dy += 18;
             foreach (var ing in recipe.Ingredients)
             {
                 int owned = _player.Inventory.Items.Where(i => i.Id == ing.ItemId).Sum(i => i.StackSize);
                 string ingName = WorldDataService.Localize($"item.{ing.ItemId}");
                 bool enough = owned >= ing.Amount;
-                Gfx.Text(sb, Assets.FontSmall, $"  {ingName} x{ing.Amount}  (have {owned})",
+                Gfx.Text(sb, Assets.FontSmall, LF("mono.world.ingredient_line", ingName, ing.Amount, owned),
                     new Vector2(dx, dy), enough ? Theme.Foreground : new Color(200, 80, 60));
                 dy += 18;
             }
 
             int maxQty = CraftMaxQuantity(recipe);
             dy = py + 220;
-            Gfx.Text(sb, Assets.FontSmall, $"XP reward: {recipe.XpReward}/craft", new Vector2(dx, dy), Theme.ForegroundDim);
+            Gfx.Text(sb, Assets.FontSmall, LF("mono.world.xp_reward", recipe.XpReward), new Vector2(dx, dy), Theme.ForegroundDim);
 
             var hover = Mouse.GetState().Position;
             var minusR = new Rectangle(dx, py + 250, 30, 30);
@@ -2536,7 +2813,7 @@ public class WorldScreen : Screen
             var maxR = new Rectangle(dx + 140, py + 250, 60, 30);
             Gfx.Rect(sb, maxR, maxR.Contains(hover) ? Theme.NavHover : Theme.PanelDark);
             Gfx.Border(sb, maxR, Theme.Gold * 0.4f);
-            Gfx.TextCentered(sb, Assets.FontSmall, "Max", maxR, Theme.Foreground);
+            Gfx.TextCentered(sb, Assets.FontSmall, L("mono.world.max"), maxR, Theme.Foreground);
 
             if (_npcDialogFeedbackTimer > 0f)
             {
@@ -2549,12 +2826,12 @@ public class WorldScreen : Screen
             bool craftOv = craftR.Contains(hover) && canCraft;
             Gfx.Rect(sb, craftR, canCraft ? (craftOv ? Theme.NavHover : Theme.PanelDark) : new Color(28, 24, 32, 200));
             Gfx.Border(sb, craftR, Theme.Gold * (canCraft ? (craftOv ? 0.9f : 0.5f) : 0.2f));
-            Gfx.TextCentered(sb, Assets.FontNormal, "Craft", craftR,
+            Gfx.TextCentered(sb, Assets.FontNormal, L("mono.world.craft"), craftR,
                 canCraft ? (craftOv ? Theme.GoldSoft : Theme.Foreground) : Theme.ForegroundDim);
         }
         else
         {
-            Gfx.Text(sb, Assets.FontSmall, _craftRecipes.Length == 0 ? "No recipes known." : "Select a recipe.",
+            Gfx.Text(sb, Assets.FontSmall, _craftRecipes.Length == 0 ? L("mono.world.no_recipes") : L("mono.world.select_recipe"),
                 new Vector2(dx, dy + 10), Theme.ForegroundDim);
         }
 
@@ -2568,7 +2845,7 @@ public class WorldScreen : Screen
         int px = (_sw - W) / 2, py = (_sh - H) / 2;
         int dx = px + 272;
 
-        DrawSubPanelFrame(sb, px, py, W, H, $"{_npcDialog.DisplayName}  -  Upgrade");
+        DrawSubPanelFrame(sb, px, py, W, H, LF("mono.world.title_upgrade", _npcDialog.DisplayName));
 
         DrawSubPanelList(sb, px, py, _upgradeItems, _upgradeScroll, _upgradeIdx,
             eq =>
@@ -2585,7 +2862,7 @@ public class WorldScreen : Screen
             var item = _upgradeItems[_upgradeIdx];
             string dname = WorldDataService.Localize($"item.{item.Id}");
             Gfx.Text(sb, Assets.FontNormal, dname, new Vector2(dx, dy2), Theme.GoldSoft); dy2 += 24;
-            Gfx.Text(sb, Assets.FontSmall, $"Level: +{item.UpgradeLevel}", new Vector2(dx, dy2), Theme.ForegroundDim);
+            Gfx.Text(sb, Assets.FontSmall, LF("mono.world.upgrade_level", item.UpgradeLevel), new Vector2(dx, dy2), Theme.ForegroundDim);
 
             string jobId = _npcDialog.Data.MasterJobId ?? "blacksmith";
             int knowledgeLevel = JobXpService.GetLevel(JobManager.GetOrAdd(_player, jobId).KnowledgeXp);
@@ -2599,12 +2876,12 @@ public class WorldScreen : Screen
             dy2 = py + 210;
             if (atMax)
             {
-                Gfx.Text(sb, Assets.FontSmall, "Max level for your knowledge.", new Vector2(dx, dy2), new Color(200, 80, 60));
+                Gfx.Text(sb, Assets.FontSmall, L("mono.world.max_level"), new Vector2(dx, dy2), new Color(200, 80, 60));
             }
             else
             {
-                Gfx.Text(sb, Assets.FontSmall, $"Cost: {matCount}x {matName}", new Vector2(dx, dy2), Theme.Foreground); dy2 += 20;
-                Gfx.Text(sb, Assets.FontSmall, $"You have: {have}", new Vector2(dx, dy2),
+                Gfx.Text(sb, Assets.FontSmall, LF("mono.world.cost", matCount, matName), new Vector2(dx, dy2), Theme.Foreground); dy2 += 20;
+                Gfx.Text(sb, Assets.FontSmall, LF("mono.world.you_have", have), new Vector2(dx, dy2),
                     have >= matCount ? Theme.ForegroundDim : new Color(200, 80, 60));
             }
 
@@ -2619,31 +2896,108 @@ public class WorldScreen : Screen
             bool upOv = upR.Contains(Mouse.GetState().Position) && canUpgrade;
             Gfx.Rect(sb, upR, canUpgrade ? (upOv ? Theme.NavHover : Theme.PanelDark) : new Color(28, 24, 32, 200));
             Gfx.Border(sb, upR, Theme.Gold * (canUpgrade ? (upOv ? 0.9f : 0.5f) : 0.2f));
-            Gfx.TextCentered(sb, Assets.FontNormal, "Upgrade", upR,
+            Gfx.TextCentered(sb, Assets.FontNormal, L("mono.world.upgrade"), upR,
                 canUpgrade ? (upOv ? Theme.GoldSoft : Theme.Foreground) : Theme.ForegroundDim);
         }
         else
         {
-            Gfx.Text(sb, Assets.FontSmall, _upgradeItems.Length == 0 ? "No eligible equipment." : "Select an item.",
+            Gfx.Text(sb, Assets.FontSmall, _upgradeItems.Length == 0 ? L("mono.world.no_equipment") : L("mono.world.select_item"),
                 new Vector2(dx, dy2 + 10), Theme.ForegroundDim);
         }
 
         DrawSubPanelBack(sb, px, py, W, H);
     }
 
-    private static string ServiceLabel(string svc) => svc switch
+    private void DrawQuestPanel(SpriteBatch sb)
     {
-        "heal"            => "Heal",
-        "shop_equipment"  => "Equipment",
-        "shop_general"    => "Shop",
-        "buy_items"       => "Buy",
-        "sell_items"      => "Sell",
-        "upgrade"         => "Upgrade",
-        "craft"           => "Craft",
-        "learn_job"       => "Learn Job",
-        "talk"            => "Talk",
-        _                 => svc,
-    };
+        if (_npcDialog == null || _questTarget == null) return;
+        const int W = 460, H = 340;
+        int px = (_sw - W) / 2, py = (_sh - H) / 2;
+        var q = _questTarget;
+
+        DrawSubPanelFrame(sb, px, py, W, H, _questIsReturn ? L("mono.world.quest_turn_in_title") : L("mono.world.quest_offer_title"));
+
+        string name = WorldDataService.Localize(q.Name);
+        Gfx.Text(sb, Assets.FontNormal, name, new Vector2(px + 20, py + 48), Theme.GoldSoft);
+
+        string desc = WorldDataService.Localize(q.Description);
+        DrawWrapped(sb, Assets.FontSmall, desc, px + 20, py + 76, W - 40, Theme.Foreground);
+
+        int dy = py + 190;
+        if (_questIsReturn)
+        {
+            Gfx.Text(sb, Assets.FontSmall, L("mono.world.ready_to_turn_in"), new Vector2(px + 20, dy), new Color(120, 210, 140));
+        }
+        else
+        {
+            string progress = Myria.Lib.Core.Services.Formatter.QuestFormatter.BuildProgressText(q);
+            Gfx.Text(sb, Assets.FontSmall, progress, new Vector2(px + 20, dy), Theme.ForegroundDim);
+        }
+        dy += 24;
+
+        var rewardParts = new List<string>();
+        if (q.RewardXp > 0)   rewardParts.Add(LF("mono.world.reward_xp", q.RewardXp));
+        if (q.RewardGold > 0) rewardParts.Add(LF("mono.world.gold_gain", q.RewardGold).TrimStart('+'));
+        foreach (var itemId in q.RewardItems) rewardParts.Add(WorldDataService.Localize($"item.{itemId}"));
+        if (rewardParts.Count > 0)
+            Gfx.Text(sb, Assets.FontSmall, L("mono.world.reward") + string.Join(", ", rewardParts),
+                new Vector2(px + 20, dy), Theme.Foreground);
+
+        if (_npcDialogFeedbackTimer > 0f)
+        {
+            float a = MathHelper.Clamp(_npcDialogFeedbackTimer, 0f, 1f);
+            Gfx.Text(sb, Assets.FontSmall, _npcDialogFeedback, new Vector2(px + 20, py + 258), new Color(100, 220, 130) * a);
+        }
+
+        // Action button (Accept / Turn In) — kept in sync with HandleQuestClick's hit rect
+        var actR  = new Rectangle(px + W - 150, py + H - 46, 130, 36);
+        bool actOv = actR.Contains(Mouse.GetState().Position);
+        Gfx.Rect(sb, actR, actOv ? Theme.NavHover : Theme.PanelDark);
+        Gfx.Border(sb, actR, Theme.Gold * (actOv ? 0.9f : 0.5f));
+        Gfx.TextCentered(sb, Assets.FontNormal, _questIsReturn ? L("mono.world.turn_in") : L("mono.world.accept"), actR,
+            actOv ? Theme.GoldSoft : Theme.Foreground);
+
+        DrawSubPanelBack(sb, px, py, W, H);
+    }
+
+    private static string L(string key) => WorldDataService.Localize(key);
+    private static string LF(string key, params object[] args) => WorldDataService.LocalizeFormat(key, args);
+
+    private static string ServiceLabel(string svc)
+    {
+        if (svc.StartsWith("quest_return:")) return L("mono.world.turn_in");
+        if (svc.StartsWith("quest:"))        return L("mono.world.quest");
+        return svc switch
+        {
+            "heal"            => L("mono.svc.heal"),
+            "shop_equipment"  => L("mono.svc.equipment"),
+            "shop_general"    => L("mono.svc.shop"),
+            "buy_items"       => L("mono.svc.buy"),
+            "sell_items"      => L("mono.svc.sell"),
+            "upgrade"         => L("mono.svc.upgrade"),
+            "craft"           => L("mono.svc.craft"),
+            "learn_job"       => L("mono.svc.learn_job"),
+            "talk"            => L("mono.svc.talk"),
+            _                 => svc,
+        };
+    }
+
+    /// <summary>
+    /// FG1: quest offers aren't stored on Npc.Services (that field only lists real service
+    /// buttons — shop/craft/etc); they're discovered dynamically the same way Wpf/Console do it,
+    /// via QuestManager's giver/return NPC lookups. Injecting them as synthetic "quest:<id>" /
+    /// "quest_return:<id>" pseudo-ids keeps the existing flat service-button list/click-dispatch
+    /// working unchanged for both real and quest buttons.
+    /// </summary>
+    private List<string> BuildServiceIds(WorldNpc npc)
+    {
+        var ids = new List<string>(npc.Data.Services);
+        foreach (var q in QuestManager.GetAcceptableForNpc(_player, npc.Data.Id))
+            ids.Add($"quest:{q.Id}");
+        foreach (var q in QuestManager.GetReturnableForNpc(_player, npc.Data.Id))
+            ids.Add($"quest_return:{q.Id}");
+        return ids;
+    }
 
     private static void DrawWrapped(SpriteBatch sb, SpriteFont font, string text,
                                     int x, int y, int maxW, Color color)
@@ -2708,7 +3062,7 @@ public class WorldScreen : Screen
         Gfx.Border(sb, pan, Theme.Gold);
 
         // Title
-        const string ttl = "Paused";
+        string ttl = WorldDataService.Localize("mono.pause.title");
         var tSz = Assets.FontMedium.MeasureString(ttl);
         Gfx.Text(sb, Assets.FontMedium, ttl,
             new Vector2(pan.X + (pan.Width - tSz.X) / 2f, pan.Y + 10), Theme.GoldSoft);
@@ -2716,10 +3070,10 @@ public class WorldScreen : Screen
         // Buttons
         (string Label, bool Enabled)[] items =
         {
-            ("Resume",        true),
-            ("Save Character",true),
-            ("Settings",      true),
-            ("Main Menu",     true),
+            (WorldDataService.Localize("mono.pause.resume"),   true),
+            (WorldDataService.Localize("mono.pause.save"),     true),
+            (WorldDataService.Localize("mono.pause.settings"), true),
+            (WorldDataService.Localize("mono.pause.main_menu"),true),
         };
 
         var hovered = Mouse.GetState().Position;
@@ -2739,6 +3093,7 @@ public class WorldScreen : Screen
     {
         _player.CurrentRoomId = _currentRoom?.Id ?? _player.CurrentRoomId;
         Myria.Mono.Services.LocalSaveService.Save(_player);
+        Myria.Mono.Services.WorldProgressService.Save(_player.Name, _discoveredWpRooms, _visitedFaces);
         _savedFlashTimer = SavedFlashTime;
         _showPause       = false;
     }
@@ -2747,7 +3102,7 @@ public class WorldScreen : Screen
     {
         if (_savedFlashTimer <= 0f) return;
         float alpha = MathHelper.Clamp(_savedFlashTimer / (SavedFlashTime * 0.4f), 0f, 1f);
-        const string msg = "Character Saved!";
+        string msg = L("mono.world.saved");
         var sz = Assets.FontNormal.MeasureString(msg);
         Gfx.Text(sb, Assets.FontNormal, msg,
             new Vector2((_sw - sz.X) / 2f, _sh * 0.12f),
@@ -2764,7 +3119,7 @@ public class WorldScreen : Screen
         const int panelW = 640;
         int  px     = (_sw - panelW) / 2;
         int  py     = (_sh - 496)    / 2;
-        int  titleH = (int)Assets.FontMedium.MeasureString("Inventory").Y;
+        int  titleH = (int)Assets.FontMedium.MeasureString(L("mono.world.inventory")).Y;
 
         // Equipment slot y starts after title + 2 divider increments
         int cySlots = py + 10 + titleH + 6 + 6;
@@ -2832,7 +3187,7 @@ public class WorldScreen : Screen
         if (items[idx] is not EquipmentItem eq) return;
         if (!eq.IsUsableBy(_player))
         {
-            AddFloatText("Wrong class for this item", new Color(200, 80, 60));
+            AddFloatText(L("mono.world.wrong_class_item"), new Color(200, 80, 60));
             return;
         }
 
@@ -2859,7 +3214,7 @@ public class WorldScreen : Screen
         }
 
         _inventorySelected = -1;
-        AddFloatText($"Equipped {WorldDataService.GetItemName(eq)}", new Color(120, 200, 120));
+        AddFloatText(LF("mono.world.equipped", WorldDataService.GetItemName(eq)), new Color(120, 200, 120));
     }
 
     private void TryUnequip(string slot)
@@ -2875,7 +3230,7 @@ public class WorldScreen : Screen
 
         if (!_player.Inventory.AddItem(item, _player))
         {
-            AddFloatText("Inventory full - can't unequip", new Color(200, 80, 60));
+            AddFloatText(L("mono.world.unequip_full"), new Color(200, 80, 60));
             return;
         }
 
@@ -2886,7 +3241,7 @@ public class WorldScreen : Screen
             case EquipmentType.Accessory: _player.AccessorySlot = null; break;
         }
 
-        AddFloatText($"Unequipped {WorldDataService.GetItemName(item)}", Theme.ForegroundDim);
+        AddFloatText(LF("mono.world.unequipped", WorldDataService.GetItemName(item)), Theme.ForegroundDim);
     }
 
     private void DrawInventoryOverlay(SpriteBatch sb)
@@ -2902,7 +3257,7 @@ public class WorldScreen : Screen
         Gfx.Border(sb, new Rectangle(px, py, panelW, panelH), Theme.Gold);
 
         // Title
-        string title = "Inventory";
+        string title = L("mono.world.inventory");
         var titleSz = Assets.FontMedium.MeasureString(title);
         Gfx.Text(sb, Assets.FontMedium, title,
             new Vector2(px + (panelW - titleSz.X) / 2f, py + 10), Theme.GoldSoft);
@@ -2915,9 +3270,9 @@ public class WorldScreen : Screen
         const int slotSz = 72;
         (string Label, EquipmentItem? Item, string SlotType)[] slots =
         {
-            ("Weapon",    _player.WeaponSlot,    EquipmentType.Weapon),
-            ("Armor",     _player.ArmorSlot,     EquipmentType.Armor),
-            ("Accessory", _player.AccessorySlot, EquipmentType.Accessory),
+            (L("mono.world.slot_weapon"),    _player.WeaponSlot,    EquipmentType.Weapon),
+            (L("mono.world.slot_armor"),     _player.ArmorSlot,     EquipmentType.Armor),
+            (L("mono.world.slot_accessory"), _player.AccessorySlot, EquipmentType.Accessory),
         };
 
         int eqX = px + (panelW - slots.Length * (slotSz + 10) + 10) / 2;
@@ -2939,7 +3294,7 @@ public class WorldScreen : Screen
                     new Vector2(eqX + (slotSz - nSz.X) / 2f, cy + 18),
                     RarityColor(item!.Rarity));
                 // Unequip hint on hover
-                string bottomLabel = slotHover ? "Unequip" : label;
+                string bottomLabel = slotHover ? L("mono.world.unequip") : label;
                 var lbSz = Assets.FontSmall.MeasureString(bottomLabel);
                 Gfx.Text(sb, Assets.FontSmall, bottomLabel,
                     new Vector2(eqX + (slotSz - lbSz.X) / 2f, cy + slotSz - 18),
@@ -2980,9 +3335,9 @@ public class WorldScreen : Screen
         }
         else
         {
-            Gfx.Text(sb, Assets.FontSmall, "Item",   new Vector2(ix + 18, cy), Theme.ForegroundDim);
-            Gfx.Text(sb, Assets.FontSmall, "Qty",    new Vector2(ix + 330, cy), Theme.ForegroundDim);
-            Gfx.Text(sb, Assets.FontSmall, "Type",   new Vector2(ix + 390, cy), Theme.ForegroundDim);
+            Gfx.Text(sb, Assets.FontSmall, L("mono.world.col_item"),   new Vector2(ix + 18, cy), Theme.ForegroundDim);
+            Gfx.Text(sb, Assets.FontSmall, L("mono.world.col_qty"),    new Vector2(ix + 330, cy), Theme.ForegroundDim);
+            Gfx.Text(sb, Assets.FontSmall, L("mono.world.col_type"),   new Vector2(ix + 390, cy), Theme.ForegroundDim);
             cy += 18;
 
             for (int idx = start; idx < end; idx++)
@@ -3024,12 +3379,12 @@ public class WorldScreen : Screen
                         Gfx.Rect(sb, btnR,
                             btnHov ? new Color(55, 95, 55, 220) : new Color(35, 65, 35, 180));
                         Gfx.Border(sb, btnR, Theme.Gold * (btnHov ? 0.85f : 0.45f));
-                        Gfx.TextCentered(sb, Assets.FontSmall, "Equip", btnR,
+                        Gfx.TextCentered(sb, Assets.FontSmall, L("mono.world.equip"), btnR,
                             new Color(120, 225, 120));
                     }
                     else
                     {
-                        Gfx.Text(sb, Assets.FontSmall, "Wrong class",
+                        Gfx.Text(sb, Assets.FontSmall, L("mono.world.wrong_class"),
                             new Vector2(ix + 492, cy + 5), new Color(180, 80, 60));
                     }
                 }
@@ -3042,10 +3397,10 @@ public class WorldScreen : Screen
         int fy = py + panelH - 28;
         Gfx.Rect(sb, px + 12, fy - 4, panelW - 24, 1, Theme.Gold * 0.3f);
 
-        string pageStr = $"Page {_inventoryPage + 1}/{totalPages}  ({items.Count} items / {_player.Inventory.Capacity} slots)";
+        string pageStr = LF("mono.world.inventory_page", _inventoryPage + 1, totalPages, items.Count, _player.Inventory.Capacity);
         Gfx.Text(sb, Assets.FontSmall, pageStr, new Vector2(px + 16, fy + 4), Theme.ForegroundDim);
 
-        string closeHint = "Enter  Equip   PageUp/Down  Scroll   I / ESC  Close";
+        string closeHint = L("mono.world.inventory_hint");
         var    cSz       = Assets.FontSmall.MeasureString(closeHint);
         Gfx.Text(sb, Assets.FontSmall, closeHint,
             new Vector2(px + panelW - cSz.X - 16, fy + 4), Theme.ForegroundDim);

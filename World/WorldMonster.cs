@@ -54,7 +54,6 @@ public sealed class WorldMonster
     private const float AttackRadius   = 2.2f;
     private const float MoveSpeed      = 2.5f;
     private const float AttackInterval = 1.8f;
-    private const float RespawnDelay   = 30f;
 
     private float _attackTimer  = AttackInterval;
     private float _respawnTimer = -1f;          // -1 = not yet started
@@ -84,7 +83,7 @@ public sealed class WorldMonster
         if (!IsAlive)
         {
             State = MonsterAiState.Dead;
-            if (_respawnTimer < 0f) _respawnTimer = RespawnDelay;
+            if (_respawnTimer < 0f) _respawnTimer = Data.RespawnSeconds;
             _respawnTimer -= dt;
             if (_respawnTimer <= 0f)
             {

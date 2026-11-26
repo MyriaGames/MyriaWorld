@@ -80,7 +80,7 @@ public class LoadingScreen : Screen
                     _player = LocalSaveService.Load(_loadName);
                     if (_player == null)
                     {
-                        _errorMessage = $"Could not load '{_loadName}'. Save file may be corrupt.";
+                        _errorMessage = WorldDataService.LocalizeFormat("mono.loading.load_failed_corrupt", _loadName);
                         _failed = true;
                         return;
                     }
@@ -132,12 +132,13 @@ public class LoadingScreen : Screen
 
         if (_failed)
         {
-            string msg = $"Failed to load:\n{_errorMessage}";
+            string msg = WorldDataService.LocalizeFormat("mono.loading.failed", _errorMessage);
             var msgSz = Assets.FontSmall.MeasureString(msg);
             Gfx.Text(sb, Assets.FontSmall, msg,
                 new Vector2(cx - msgSz.X / 2f, cy - 10), new Color(200, 80, 80));
-            var escSz = Assets.FontSmall.MeasureString("ESC — return to menu");
-            Gfx.Text(sb, Assets.FontSmall, "ESC — return to menu",
+            string escHint = WorldDataService.Localize("mono.loading.return_hint");
+            var escSz = Assets.FontSmall.MeasureString(escHint);
+            Gfx.Text(sb, Assets.FontSmall, escHint,
                 new Vector2(cx - escSz.X / 2f, cy + 40), Theme.ForegroundDim);
         }
         else
@@ -155,8 +156,8 @@ public class LoadingScreen : Screen
             }
 
             string label = _loadName != null
-                ? $"Loading {_loadName}..."
-                : "Loading world data...";
+                ? WorldDataService.LocalizeFormat("mono.loading.loading_character", _loadName)
+                : WorldDataService.Localize("mono.loading.loading_world");
             var lSz = Assets.FontNormal.MeasureString(label);
             Gfx.Text(sb, Assets.FontNormal, label,
                 new Vector2(cx - lSz.X / 2f, cy + 40), Theme.Foreground);

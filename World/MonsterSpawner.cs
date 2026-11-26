@@ -11,9 +11,11 @@ public static class MonsterSpawner
 {
     private static readonly Random _rng = new();
 
-    // How many monsters to spawn per face entry (inclusive)
-    private const int MinSpawn = 2;
-    private const int MaxSpawn = 4;
+    // How many monsters to spawn per clearing (inclusive) — each of a room's 1-2
+    // MonsterSpawnZones clearings gets its own batch, so a room reliably feels populated
+    // rather than the whole room sharing one small, room-wide headcount.
+    private const int MinPerZone = 3;
+    private const int MaxPerZone = 5;
 
     public static List<WorldMonster> Spawn(NavMesh navMesh, int faceIndex, Room room,
         IReadOnlyList<MonsterSpawnZones.Zone> zones)
@@ -21,19 +23,34 @@ public static class MonsterSpawner
         var result = new List<WorldMonster>();
         if (room.Monsters.Count == 0) return result;
 
-        int count = _rng.Next(MinSpawn, MaxSpawn + 1);
-        for (int i = 0; i < count; i++)
+        // No clearing data for this face (e.g. a tiny/oddly-shaped room) — fall back to one
+        // room-wide batch sampled across the whole face instead of spawning nothing.
+        if (zones.Count == 0)
         {
-            var template = PickTemplate(room);
-            if (template == null) continue;
+            int count = _rng.Next(MinPerZone, MaxPerZone + 1);
+            for (int i = 0; i < count; i++)
+                SpawnOne(navMesh, faceIndex, room, result, () => RandomPointInFace(navMesh, faceIndex));
+            return result;
+        }
 
-            var xz  = zones.Count > 0
-                ? RandomPointInZone(navMesh, faceIndex, zones[_rng.Next(zones.Count)])
-                : RandomPointInFace(navMesh, faceIndex);
-            var pos = new Vector3(xz.X, 0f, xz.Y);
-            result.Add(new WorldMonster(template, pos, faceIndex));
+        foreach (var zone in zones)
+        {
+            int count = _rng.Next(MinPerZone, MaxPerZone + 1);
+            for (int i = 0; i < count; i++)
+                SpawnOne(navMesh, faceIndex, room, result, () => RandomPointInZone(navMesh, faceIndex, zone));
         }
         return result;
+    }
+
+    private static void SpawnOne(NavMesh navMesh, int faceIndex, Room room,
+        List<WorldMonster> result, Func<Vector2> pickPosition)
+    {
+        var template = PickTemplate(room);
+        if (template == null) return;
+
+        var xz  = pickPosition();
+        var pos = new Vector3(xz.X, 0f, xz.Y);
+        result.Add(new WorldMonster(template, pos, faceIndex));
     }
 
     // ─────────────────────────────────────────────────────────────────────────
