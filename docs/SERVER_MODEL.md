@@ -103,8 +103,8 @@ C is the only option that keeps characters shared. That is its one real advantag
 
 **Progress:**
 - ✅ *Slice 1 (2026-11-26), non-combat actions:* gather, craft, upgrade, buy, sell, quest accept/turn-in, equip/unequip and class/job change now go through `Actions/IGameActions.cs`. `LocalGameActions` holds the logic and `ActionRunner` delivers results on the game thread. The server's reason codes and Lib's shared result types (`Models/Dto/GameActionResults.cs`) are used throughout.
-- ⬜ *Slice 2, combat and kill rewards:* `OnMonsterKilled`, damage formulas, death. This one depends on the option chosen above.
-- ⬜ *Slice 3, regen/heal:* mana regen, healing, respawn refills.
+- ⬜ *Slice 2, combat and vitals:* `OnMonsterKilled` (XP, quest kill progress, loot), damage formulas, mana spend, the heal skill, death and its XP penalty, respawn refills and mana regen. Depends on the option chosen above. Regen, death and respawn moved here from slice 3: they're part of the moment-to-moment HP/MP simulation that options A–D treat differently, not standalone actions.
+- ✅ *Slice 3 (2026-11-26), healing at an NPC:* `IGameActions.HealAsync`. Now refused mid-fight, matching the server's A06 F8 rule; the old code healed anywhere, any time.
 
 The proposed step: introduce an action backend interface (`IGameActions`: `Attack`, `CastSkill`, `Gather`, `Buy`, `Sell`, `Craft`, `AcceptQuest`, …) with `LocalGameActions` (today's code, moved out of `WorldScreen`) and later `RemoteGameActions` (hub calls). It is pure client refactoring, keeps offline play working, can be done and tested now, and doesn't depend on the server decision except for D.
 

@@ -1494,6 +1494,8 @@
   "mono.world.loot_dropped": "Inventory full - loot dropped on the ground",
   "mono.world.save_failed": "Saving failed!",
   "mono.world.cannot_equip": "Can't equip that.",
+  "mono.world.heal_in_combat": "Can't heal while monsters are attacking you.",
+  "mono.world.cannot_heal": "No healing available here.",
   "mono.world.quest_not_acceptable": "You can't do that with this quest right now.",
   "mono.world.quest_not_done": "The quest's objectives aren't complete yet.",
   "mono.world.not_ready": "Not ready",

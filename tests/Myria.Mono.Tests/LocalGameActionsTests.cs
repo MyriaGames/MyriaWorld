@@ -26,7 +26,9 @@ public class LocalGameActionsTests
     private bool _npcHere = true;
     private int? _room = 1;
 
-    private LocalGameActions Actions => new(_player, () => _room, _ => _npcHere);
+    private bool _inCombat;
+
+    private LocalGameActions Actions => new(_player, () => _room, _ => _npcHere, () => _inCombat);
 
     private EquipmentItem NewSword(int upgradeLevel = 0)
     {
@@ -245,6 +247,50 @@ public class LocalGameActionsTests
 
         Assert.Equal("npc_not_here", Run(Actions.AcceptQuestAsync(quest.Id)).Reason);
         Assert.Empty(_player.ActiveQuests);
+    }
+
+    // ── Healing ───────────────────────────────────────────────────────────────
+
+    private const string Healer = "healer_default";
+
+    private void Wound()
+    {
+        _player.CurrentHealth = 1;
+        _player.CurrentMana   = 0;
+        Assert.True(_player.MaxHealth > 1, "test needs a character with more than 1 max HP");
+    }
+
+    [Fact]
+    public void Heal_AtAHealer_RestoresHpAndMana()
+    {
+        Wound();
+        var r = Run(Actions.HealAsync(Healer));
+
+        Assert.True(r.Success);
+        Assert.Equal(_player.MaxHealth, _player.CurrentHealth);
+        Assert.Equal(_player.MaxMana, _player.CurrentMana);
+        Assert.Equal(_player.MaxHealth, r.CharacterHp);
+    }
+
+    [Fact]
+    public void Heal_InCombat_IsRefused()
+    {
+        // A06 F8 on the server: a free full restore mid-fight made dying practically impossible.
+        Wound();
+        _inCombat = true;
+
+        Assert.Equal("in_combat", Run(Actions.HealAsync(Healer)).Reason);
+        Assert.Equal(1, _player.CurrentHealth);
+    }
+
+    [Fact]
+    public void Heal_AtANonHealer_OrWithNoNpcHere_IsRefused()
+    {
+        Wound();
+        Assert.Equal("no_healer_here", Run(Actions.HealAsync(Smith)).Reason);
+        _npcHere = false;
+        Assert.Equal("no_healer_here", Run(Actions.HealAsync(Healer)).Reason);
+        Assert.Equal(1, _player.CurrentHealth);
     }
 
     // ── Misc ──────────────────────────────────────────────────────────────────

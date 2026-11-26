@@ -1489,6 +1489,8 @@
     "mono.world.loot_dropped":  "Inventar voll - Beute liegt auf dem Boden",
     "mono.world.save_failed":  "Speichern fehlgeschlagen!",
     "mono.world.cannot_equip":  "Das kann nicht ausgerüstet werden.",
+    "mono.world.heal_in_combat":  "Heilen ist nicht möglich, solange Monster dich angreifen.",
+    "mono.world.cannot_heal":  "Hier gibt es keine Heilung.",
     "mono.world.quest_not_acceptable":  "Mit dieser Quest geht das gerade nicht.",
     "mono.world.quest_not_done":  "Die Questziele sind noch nicht erfüllt.",
     "mono.world.not_ready":  "Nicht bereit",

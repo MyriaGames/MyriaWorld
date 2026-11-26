@@ -247,7 +247,8 @@ public class WorldScreen : Screen
         _spawnZones.Build(gd, _navMesh, _heights);
         (_decoVerts, _decoIdx, _buildings, _waypoints) = WorldDecorationSpawner.Build(_navMesh, _heights);
 
-        _actions = new LocalGameActions(_player, () => _currentRoom?.Id, IsNpcInRange);
+        _actions = new LocalGameActions(_player, () => _currentRoom?.Id, IsNpcInRange,
+            isInCombat: () => _monsters.Any(m => m.State == MonsterAiState.Aggroed));
 
         var progress = Myria.Mono.Services.WorldProgressService.Load(_player.Name);
         foreach (int room in progress.DiscoveredWaypointRooms) _discoveredWpRooms.Add(room);
@@ -2108,9 +2109,10 @@ public class WorldScreen : Screen
             switch (services[si])
             {
                 case "heal":
-                    _npcDialog.Data.HealingAction(_player);
-                    _npcDialogFeedback      = L("mono.world.healed");
-                    _npcDialogFeedbackTimer = 2.5f;
+                    _runner.Run(_actions.HealAsync(_npcDialog.Data.Id), r =>
+                        NpcFeedback(r.Success ? L("mono.world.healed")
+                                  : r.Reason == "in_combat" ? L("mono.world.heal_in_combat")
+                                  : L("mono.world.cannot_heal"), 2.5f));
                     break;
                 case "shop_equipment":
                 case "buy_items":

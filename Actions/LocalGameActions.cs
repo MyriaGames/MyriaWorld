@@ -21,9 +21,14 @@ namespace Myria.Mono.Actions;
 /// so the room check could refuse an NPC the player is talking to. Mono's actual rule is
 /// interaction range, which WorldScreen knows.
 /// </summary>
-public sealed class LocalGameActions(Character player, Func<int?> currentRoomId, Func<string, bool> isNpcHere)
+/// <param name="isInCombat">Whether a fight is going on (Mono: a monster has aggroed the player).
+/// Defaults to never, for callers that don't care.</param>
+public sealed class LocalGameActions(Character player, Func<int?> currentRoomId, Func<string, bool> isNpcHere,
+                                     Func<bool>? isInCombat = null)
     : IGameActions
 {
+    private readonly Func<bool> _isInCombat = isInCombat ?? (() => false);
+
     /// <summary>Same cap as GameHub.MaxCraftBatch (A06 F3: unbounded batches overflowed).</summary>
     public const int MaxCraftBatch = 10_000;
 
@@ -218,6 +223,26 @@ public sealed class LocalGameActions(Character player, Func<int?> currentRoomId,
 
         return Done(JobManager.SetActiveJob(player, jobId) ? GameActionResult.Ok : GameActionResult.Fail("cannot_change_job"));
     }
+
+    // ── Healing ───────────────────────────────────────────────────────────────
+
+    /// <remarks>The server's rule is "a Healer-type NPC in the room". Locally the NPC must offer the
+    /// "heal" service, which is what Mono shows the Heal button for. The in-combat refusal is new
+    /// for Mono: the old inline code healed anywhere, any time.</remarks>
+    public Task<HealActionResult> HealAsync(string npcId)
+    {
+        if (!TryNpcHere(npcId, out var npc) ||
+            !(npc.Type == NpcType.Healer || npc.Services.Contains("heal", StringComparer.OrdinalIgnoreCase)))
+            return Done(Vitals(false, "no_healer_here"));
+        if (_isInCombat()) return Done(Vitals(false, "in_combat"));
+
+        player.Heal(int.MaxValue, "Healer");
+        player.RestoreMana(int.MaxValue, "Healer");
+        return Done(Vitals(true, null));
+    }
+
+    private HealActionResult Vitals(bool ok, string? reason) =>
+        new(ok, reason, player.CurrentHealth, player.MaxHealth, player.CurrentMana, player.MaxMana);
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 

@@ -50,4 +50,8 @@ public interface IGameActions
 
     Task<GameActionResult>    ChangeClassAsync(string npcId, string classId);
     Task<GameActionResult>    SetActiveJobAsync(string npcId, string jobId);
+
+    /// <summary>Full HP/MP restore at a healer NPC. Refused mid-fight, as on the server (A06 F8:
+    /// a free full restore during combat made dying practically impossible).</summary>
+    Task<HealActionResult>    HealAsync(string npcId);
 }
