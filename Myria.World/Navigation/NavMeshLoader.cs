@@ -1,7 +1,7 @@
 using System.Text.Json;
-using Microsoft.Xna.Framework;
+using System.Numerics;
 
-namespace Myria.Mono.World;
+namespace Myria.World.Navigation;
 
 public static class NavMeshLoader
 {

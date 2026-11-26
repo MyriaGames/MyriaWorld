@@ -276,7 +276,8 @@ public class WorldScreen : Screen
         };
 
         // Restore where the character last saved (falls back to its saved room, then the origin).
-        Vector2? savedPos = progress.PosX is { } sx && progress.PosZ is { } sz ? new Vector2(sx, sz) : null;
+        System.Numerics.Vector2? savedPos = progress.PosX is { } sx && progress.PosZ is { } sz
+            ? new System.Numerics.Vector2(sx, sz) : null;
         var start = SpawnLocator.ResolveStart(_navMesh, savedPos, _player.CurrentRoomId, CanEnterRoomId);
         _pos = new Vector3(start.X, 0f, start.Y);
 
@@ -1406,8 +1407,8 @@ public class WorldScreen : Screen
         // Nearest discovered waypoint to where the player fell, else the origin.
         var knownWaypoints = _waypoints
             .Where(w => _discoveredWpRooms.Contains(w.RoomId))
-            .Select(w => new Vector2(w.Position.X, w.Position.Z));
-        var spot = SpawnLocator.ResolveRespawn(_navMesh, new Vector2(_pos.X, _pos.Z), knownWaypoints, CanEnterRoomId);
+            .Select(w => new System.Numerics.Vector2(w.Position.X, w.Position.Z));
+        var spot = SpawnLocator.ResolveRespawn(_navMesh, new System.Numerics.Vector2(_pos.X, _pos.Z), knownWaypoints, CanEnterRoomId);
         _pos = new Vector3(spot.X, 0f, spot.Y);
         _yaw = 0f;
 
@@ -2130,7 +2131,10 @@ public class WorldScreen : Screen
                     break;
                 case "change_class":
                     _activeService  = "class"; _classScroll = 0; _classIdx = -1;
-                    _classChoices   = ClassManager.GetAllowedClasses(_player.Race).OrderBy(c => c).ToArray();
+                    // Runic Mage isn't offered: rune magic is out of v0.3's scope (as in Wpf).
+                    _classChoices   = ClassManager.GetAllowedClasses(_player.Race)
+                        .Where(c => !c.Equals(CharacterClass.RunicMage, StringComparison.OrdinalIgnoreCase))
+                        .OrderBy(c => c).ToArray();
                     break;
                 case "craft":
                     _activeService = "craft"; _craftScroll = 0; _craftIdx = -1; _craftQty = 1;

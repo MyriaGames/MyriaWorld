@@ -1,6 +1,6 @@
-using Microsoft.Xna.Framework;
+using System.Numerics;
 
-namespace Myria.Mono.World;
+namespace Myria.World.Navigation;
 
 /// <summary>
 /// The world navigation mesh.  Vertices are XZ positions (Y=0 plane).

@@ -61,7 +61,11 @@ public class CharacterCreationScreen : Screen
         ClassProfile.Load();
 
         _races   = RaceProfile.All.Keys.OrderBy(k => k).ToList();
-        _classes = ClassProfile.All.Keys.OrderBy(k => k).ToList();
+        // Runic Mage stays in the data but isn't selectable: rune magic is out of v0.3's scope
+        // (Wpf's creation and class-reselection pages leave it out the same way).
+        _classes = ClassProfile.All.Keys
+            .Where(c => !c.Equals(CharacterClass.RunicMage, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(k => k).ToList();
 
         // Default selections
         if (_races.Count   > 0) _selectedRace  = _races[0];

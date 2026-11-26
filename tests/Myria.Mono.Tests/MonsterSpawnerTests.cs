@@ -3,6 +3,7 @@ using Myria.Lib.Core.Entities;
 using Myria.Lib.Core.Entities.Maps;
 using Myria.Lib.Core.Entities.Monsters;
 using Myria.Mono.World;
+using Myria.World.Navigation;
 using Xunit;
 
 namespace Myria.Mono.Tests;
@@ -18,7 +19,7 @@ public class MonsterSpawnerTests
     // A single square face spanning (0,0)-(10,10) — plenty of room for the 4-6 unit spawn zones.
     private static NavMesh MakeSquareMesh()
     {
-        var verts = new[] { new Vector2(0, 0), new Vector2(10, 0), new Vector2(10, 10), new Vector2(0, 10) };
+        var verts = new System.Numerics.Vector2[] { new(0, 0), new(10, 0), new(10, 10), new(0, 10) };
         var face  = new NavFace { VertexIndices = [0, 1, 2, 3], RoomId = 1 };
         return new NavMesh(verts, [face]);
     }

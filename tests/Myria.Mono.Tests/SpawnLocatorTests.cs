@@ -1,5 +1,5 @@
-using Microsoft.Xna.Framework;
-using Myria.Mono.World;
+using System.Numerics;
+using Myria.World.Navigation;
 using Xunit;
 
 namespace Myria.Mono.Tests;

@@ -1,6 +1,6 @@
-using Microsoft.Xna.Framework;
+using System.Numerics;
 
-namespace Myria.Mono.World;
+namespace Myria.World.Navigation;
 
 /// <summary>
 /// Decides where the player appears: on entering the world (restore the last saved spot) and

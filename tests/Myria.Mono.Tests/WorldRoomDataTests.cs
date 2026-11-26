@@ -1,5 +1,5 @@
 using Myria.Lib.Core.Services;
-using Myria.Mono.World;
+using Myria.World.Navigation;
 using Xunit;
 
 namespace Myria.Mono.Tests;
