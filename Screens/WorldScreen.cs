@@ -94,14 +94,11 @@ public class WorldScreen : Screen
     private bool    _autoMoving;
     private bool    _autoAttacking;
     private float   _autoAttackTimer;
-    private const float AutoAttackInterval = 1.5f;  // seconds between auto-hits; replace with player stat later
+    // Combat tuning lives in Myria.World's CombatRules (shared with the Mono realm).
+    private const float AutoAttackInterval = CombatRules.AutoAttackInterval;
     private readonly Dictionary<string, float> _cooldowns = new();
-    private const float GlobalCooldown  = 1.5f;
-    // Fallback reach when the player's class isn't in ClassProfile.All at all (shouldn't happen
-    // in practice, but a missing/mod-broken class entry shouldn't leave combat unusable). Real
-    // per-class/per-skill reach comes from GetPlayerAttackRange/ResolveSkillRange below.
-    private const float DefaultMeleeRange = 2.4f;
-    private const float AoeRadius       = 8f;
+    private const float GlobalCooldown  = CombatRules.GlobalCooldown;
+    private const float AoeRadius       = CombatRules.AoeRadius;
 
     // Double-click tracking for auto-attack start
     private double        _lastClickTime;
@@ -164,9 +161,7 @@ public class WorldScreen : Screen
 
     // ── Mana regeneration ─────────────────────────────────────────────────────
     private float _manaRegenTimer;
-    private const float ManaRegenInterval = 3f;   // seconds between MP ticks
-    private const int   ManaRegenAmount   = 1;    // MP restored per tick
-    private const float ManaRegenPct      = 0.02f; // 2 % of max mana per tick
+    private const float ManaRegenInterval = CombatRules.ManaRegenInterval;
 
     // ── Level-up banner ───────────────────────────────────────────────────────
     private string _levelUpMsg   = "";
@@ -178,7 +173,7 @@ public class WorldScreen : Screen
     // ── Death / respawn ───────────────────────────────────────────────────────
     private bool  _isDead;
     private float _deathTimer;
-    private const float DeathRespawnDelay = 5f;
+    private const float DeathRespawnDelay = CombatRules.DeathRespawnDelay;
 
     // ── Character spatial ────────────────────────────────────────────────────────
     private Vector3 _pos = Vector3.Zero;
@@ -656,7 +651,7 @@ public class WorldScreen : Screen
         {
             m.Update(dt, _pos, _navMesh, rawDmg =>
             {
-                int dmg = Math.Max(1, rawDmg - _player.DefandPhysical());
+                int dmg = CombatRules.MonsterHitDamage(rawDmg, _player);
                 _player.TakeDamage(dmg);
                 AddFloatText(LF("mono.world.dmg_hp", dmg), new Color(200, 80, 60));
                 if (_player.CurrentHealth <= 0) TriggerDeath();
@@ -772,7 +767,7 @@ public class WorldScreen : Screen
             if (_manaRegenTimer >= ManaRegenInterval)
             {
                 _manaRegenTimer -= ManaRegenInterval;
-                int regen = Math.Max(1, (int)(_player.MaxMana * ManaRegenPct));
+                int regen = CombatRules.ManaRegenAmount(_player);
                 _player.CurrentMana = Math.Min(_player.MaxMana, _player.CurrentMana + regen);
             }
         }
@@ -851,6 +846,9 @@ public class WorldScreen : Screen
 
         _currentRoom = face?.RoomId.HasValue == true
             ? WorldDataService.GetRoom(face.RoomId.Value) : null;
+        // Keep the character's room current, not only at save time: Lib rules read it (room-bound
+        // quest objectives, for one).
+        if (_currentRoom != null) _player.CurrentRoomId = _currentRoom.Id;
 
         _roomName = _currentRoom != null
             ? WorldDataService.GetRoomName(_currentRoom)
@@ -1074,20 +1072,11 @@ public class WorldScreen : Screen
 
     // ── Skills ────────────────────────────────────────────────────────────────
 
-    /// <summary>
-    /// The player's basic-attack reach — used for auto-attack (which has no Skill object to carry
-    /// its own range) and as the fallback for any skill that doesn't set Skill.Range explicitly.
-    /// Archer/Hunter/the three mage classes get a longer ClassProfile.AttackRange from
-    /// classes.json; everyone else falls back to DefaultMeleeRange if their class is somehow
-    /// missing from the registry entirely.
-    /// </summary>
-    private float GetPlayerAttackRange()
-        => ClassProfile.All.TryGetValue(_player.Class, out var profile) ? profile.AttackRange : DefaultMeleeRange;
+    /// <summary>The player's basic-attack reach (class attack range); see CombatRules.AttackRange.</summary>
+    private float GetPlayerAttackRange() => CombatRules.AttackRange(_player);
 
-    /// <summary>A skill's own Range overrides the class default when set (> 0); most skills leave
-    /// it at 0 and simply inherit whatever their caster's class reach is.</summary>
-    private float ResolveSkillRange(Skill skill)
-        => skill.Range > 0f ? skill.Range : GetPlayerAttackRange();
+    /// <summary>A skill's reach: its own Range if set, else the class reach; see CombatRules.SkillRange.</summary>
+    private float ResolveSkillRange(Skill skill) => CombatRules.SkillRange(skill, _player);
 
     private void TryActivateSkill(Skill skill)
     {
@@ -1184,7 +1173,7 @@ public class WorldScreen : Screen
             case SkillTarget.SingleAlly:
                 if (skill.IsHealing)
                 {
-                    int heal = Math.Max(1, (int)(_player.TotalMagicAttack * skill.ScalingFactor));
+                    int heal = CombatRules.HealAmount(_player, skill);
                     _player.CurrentHealth = Math.Min(_player.MaxHealth, _player.CurrentHealth + heal);
                     AddFloatText(LF("mono.world.heal_hp", heal), new Color(80, 200, 80));
                 }
@@ -1196,83 +1185,34 @@ public class WorldScreen : Screen
     // GM1/GM3/GM6: centralised kill handler
     private void OnMonsterKilled(WorldMonster m)
     {
-        // GM1: XP
-        _player.GainXp(m.Data.Exp);
-        AddFloatText(LF("mono.world.defeated", m.Data.Exp), Theme.GoldSoft);
+        // XP, quest kill progress and loot are decided in Myria.World (KillRewards); this only
+        // presents them. Items that don't fit a full inventory come back as Dropped and lie at
+        // the kill site, picked up later with Interact.
+        var reward = KillRewards.Grant(_player, m.Data, _currentRoom?.Id);
 
-        // GM6: Quest kill tracking
-        foreach (var quest in _player.ActiveQuests.Where(q =>
-            q.Status == Myria.Lib.Core.Systems.Enums.QuestStatus.InProgress &&
-            q.RequiredKills.ContainsKey(m.Data.Id)))
+        AddFloatText(LF("mono.world.defeated", reward.Xp), Theme.GoldSoft);
+        foreach (var quest in reward.QuestsCompleted)
+            AddFloatText(LF("mono.world.quest_complete", WorldDataService.Localize(quest.Name)), Theme.GoldSoft);
+
+        if (reward.Looted.Count > 0)
+            AddFloatText(LootLine(reward.Looted), new Color(170, 210, 120));
+        if (reward.Dropped.Count > 0)
         {
-            quest.KillProgress.TryGetValue(m.Data.Id, out int cur);
-            quest.KillProgress[m.Data.Id] = cur + 1;
-
-            bool killsDone = quest.RequiredKills.All(kv =>
-                quest.KillProgress.TryGetValue(kv.Key, out int k) && k >= kv.Value);
-            bool itemsDone = quest.RequiredItems.All(kv =>
-                quest.ItemProgress.TryGetValue(kv.Key, out int i) && i >= kv.Value);
-            if (killsDone && itemsDone)
-            {
-                quest.Status = Myria.Lib.Core.Systems.Enums.QuestStatus.Completed;
-                AddFloatText(LF("mono.world.quest_complete", WorldDataService.Localize(quest.Name)), Theme.GoldSoft);
-            }
+            _lootDrops.Add(new WorldLootDrop(m.Position, reward.Dropped.ToList(), gold: 0));
+            AddFloatText(L("mono.world.loot_dropped"), Theme.Error);
         }
 
-        // GM3: Loot drops
-        // AddItem is all-or-nothing per item. Whatever doesn't fit is dropped on the ground at
-        // the kill site (picked up later with Interact) instead of silently vanishing, which is
-        // what happened before when the inventory was full.
-        var loot = LootGenerator.GetLootFor(m.Data);
-        if (loot.Count > 0)
-        {
-            var added   = new List<Item>();
-            var dropped = new List<Item>();
-            foreach (var item in loot)
-            {
-                int count = item.StackSize; // AddItem drains StackSize while merging into stacks
-                if (_player.Inventory.AddItem(item, _player)) added.Add(WithCount(item, count));
-                else dropped.Add(item);
-            }
-
-            // UI5: brief loot notification
-            if (added.Count > 0)
-                AddFloatText(LootLine(added), new Color(170, 210, 120));
-
-            if (dropped.Count > 0)
-            {
-                _lootDrops.Add(new WorldLootDrop(m.Position, dropped, gold: 0));
-                AddFloatText(L("mono.world.loot_dropped"), Theme.Error);
-            }
-        }
-
-        static Item WithCount(Item item, int count)
-        {
-            var copy = item.CloneOne();
-            copy.StackSize = count;
-            return copy;
-        }
-
-        static string LootLine(List<Item> items) => string.Join(", ", items
+        static string LootLine(IReadOnlyList<Item> items) => string.Join(", ", items
             .GroupBy(i => i.Name)
             .Select(g => g.Sum(x => x.StackSize) > 1
                 ? $"+{g.Sum(x => x.StackSize)} {g.Key}" : $"+{g.Key}"));
     }
 
-    private const float CritChance     = 0.20f;
-    private const float CritMultiplier = 1.8f;
-
     private void DoAutoAttack(WorldMonster target)
     {
         if (RollMiss(target)) { ShowInfo(L("mono.world.miss"), new Color(180, 180, 180)); return; }
 
-        int atk = _player.TotalPhysicalAttack;
-        int raw = Math.Max(atk / 5, atk - target.Data.DefandPhysical())
-                + _player.Level * 5;
-
-        bool isCrit = Random.Shared.NextSingle() < CritChance;
-        int  dmg    = isCrit ? (int)(raw * CritMultiplier) : raw;
-
+        var (dmg, _) = CombatRules.AutoAttackDamage(_player, target.Data, Random.Shared);
         target.Data.TakeDamage(dmg);
         AddFloatText($"-{dmg}", new Color(220, 120, 80));
         if (!target.IsAlive)
@@ -1325,42 +1265,19 @@ public class WorldScreen : Screen
         new Vector3(_pos.X, 0f, _pos.Z),
         new Vector3(d.Position.X, 0f, d.Position.Z)) <= PickupRange);
 
-    private int CalcDamage(Skill skill, WorldMonster target)
-    {
-        int attack  = skill.Type == SkillType.Physical
-            ? _player.TotalPhysicalAttack : _player.TotalMagicAttack;
-        int defense = skill.Type == SkillType.Physical
-            ? target.Data.DefandPhysical() : target.Data.TotalMagicDefense;
-        return Math.Max(1, (int)(attack * skill.ScalingFactor) - defense);
-    }
+    // Damage, misses and status effects follow Myria.World's CombatRules (shared with the realm).
+    private int CalcDamage(Skill skill, WorldMonster target) => CombatRules.SkillDamage(_player, skill, target.Data);
 
     /// <summary>Returns true if the attack should miss.</summary>
-    private bool RollMiss(WorldMonster target)
-    {
-        // Base 5% + 3% per level above player; max 40%
-        int levelDiff = Math.Max(0, target.Data.Level - _player.Level);
-        // Dex difference reduces miss chance
-        int dexDiff   = Math.Max(0, target.Data.TotalDEX - _player.TotalDEX);
-        float chance  = 0.05f + levelDiff * 0.03f + dexDiff * 0.002f;
-        return Random.Shared.NextSingle() < Math.Min(chance, 0.40f);
-    }
+    private bool RollMiss(WorldMonster target) => CombatRules.RollMiss(_player, target.Data, Random.Shared);
 
     /// <summary>Applies poison or stun based on skill type and a random roll.</summary>
     private void TryApplyStatus(Skill skill, WorldMonster target)
     {
-        if (!target.IsAlive) return;
-
-        if (skill.Type == SkillType.Magical && Random.Shared.NextSingle() < 0.22f && !target.IsPoisoned)
+        switch (CombatRules.TryApplyStatus(_player, skill, target.Sim, Random.Shared))
         {
-            target.PoisonTimer  = 5f;
-            target.PoisonTick   = 1f;
-            target.PoisonDamage = Math.Max(1, _player.TotalMagicAttack / 8);
-            ShowInfo(L("mono.world.poisoned"), new Color(60, 200, 60));
-        }
-        else if (skill.Type == SkillType.Physical && Random.Shared.NextSingle() < 0.12f && !target.IsStunned)
-        {
-            target.StunTimer = 1.8f;
-            ShowInfo(L("mono.world.stunned"), new Color(140, 140, 220));
+            case StatusEffect.Poisoned: ShowInfo(L("mono.world.poisoned"), new Color(60, 200, 60));   break;
+            case StatusEffect.Stunned:  ShowInfo(L("mono.world.stunned"),  new Color(140, 140, 220)); break;
         }
     }
 
