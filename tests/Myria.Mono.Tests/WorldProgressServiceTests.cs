@@ -49,6 +49,52 @@ public class WorldProgressServiceTests
     }
 
     [Fact]
+    public void RoundTripsSavedPosition()
+    {
+        try
+        {
+            WorldProgressService.Save(Name, new[] { 1 }, new[] { 1 }, (12.5f, -40.25f));
+            var p = WorldProgressService.Load(Name);
+            Assert.Equal(12.5f, p.PosX);
+            Assert.Equal(-40.25f, p.PosZ);
+        }
+        finally { WorldProgressService.Delete(Name); }
+    }
+
+    [Fact]
+    public void FileWrittenBeforePositionsExistedLoadsWithoutPosition()
+    {
+        Directory.CreateDirectory(Path.Combine("Data", "saves"));
+        string path = Path.Combine("Data", "saves", $"world-{Name}.json");
+        File.WriteAllText(path, """{"DiscoveredWaypointRooms":[4],"VisitedFaces":[2]}""");
+        try
+        {
+            var p = WorldProgressService.Load(Name);
+            Assert.Equal(new[] { 4 }, p.DiscoveredWaypointRooms);
+            Assert.Null(p.PosX);
+            Assert.Null(p.PosZ);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Theory]
+    [InlineData("""{"DiscoveredWaypointRooms":[],"VisitedFaces":[],"PosX":5}""")]             // half a position
+    [InlineData("""{"DiscoveredWaypointRooms":[],"VisitedFaces":[],"PosX":"NaN","PosZ":1}""")] // not finite
+    public void IncompleteOrInvalidPositionIsDropped(string json)
+    {
+        Directory.CreateDirectory(Path.Combine("Data", "saves"));
+        string path = Path.Combine("Data", "saves", $"world-{Name}.json");
+        File.WriteAllText(path, json);
+        try
+        {
+            var p = WorldProgressService.Load(Name);
+            Assert.Null(p.PosX);
+            Assert.Null(p.PosZ);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public void ProgressFileIsNotListedAsACharacter()
     {
         try

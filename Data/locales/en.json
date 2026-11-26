@@ -1491,6 +1491,8 @@
   "mono.world.need_axe": "Requires a woodcutting axe",
   "mono.world.need_tool": "Missing required tool",
   "mono.world.inventory_full": "Inventory full",
+  "mono.world.loot_dropped": "Inventory full - loot dropped on the ground",
+  "mono.world.save_failed": "Saving failed!",
   "mono.world.not_ready": "Not ready",
   "mono.world.not_enough_mana": "Not enough mana",
   "mono.world.no_target": "No target",

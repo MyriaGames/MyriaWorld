@@ -178,7 +178,6 @@ public class WorldScreen : Screen
     private bool  _isDead;
     private float _deathTimer;
     private const float DeathRespawnDelay = 5f;
-    private static readonly Vector3 RespawnPoint = Vector3.Zero;
 
     // ── Character spatial ────────────────────────────────────────────────────────
     private Vector3 _pos = Vector3.Zero;
@@ -218,6 +217,10 @@ public class WorldScreen : Screen
     private bool  _showPause;
     private float _savedFlashTimer;
     private const float SavedFlashTime = 2.5f;
+
+    // Autosave: periodically, after each respawn, on leaving the screen and on window close.
+    private const float AutosaveInterval = 60f;
+    private float _autosaveTimer = AutosaveInterval;
 
     // ─────────────────────────────────────────────────────────────────────────
     public WorldScreen(Character player) { _player = player; }
@@ -269,6 +272,11 @@ public class WorldScreen : Screen
             _levelUpTo    = e.NewLevel;
         };
 
+        // Restore where the character last saved (falls back to its saved room, then the origin).
+        Vector2? savedPos = progress.PosX is { } sx && progress.PosZ is { } sz ? new Vector2(sx, sz) : null;
+        var start = SpawnLocator.ResolveStart(_navMesh, savedPos, _player.CurrentRoomId, CanEnterRoomId);
+        _pos = new Vector3(start.X, 0f, start.Y);
+
         // Resolve starting face without announcing the room name
         UpdateFace(_navMesh.FindFaceIndex(new Vector2(_pos.X, _pos.Z)), announce: false);
         _pos.Y = TerrainHeights.GetHeight(_heights, _navMesh, _currentFace, _pos.X, _pos.Z);
@@ -285,6 +293,7 @@ public class WorldScreen : Screen
 
     public override void OnExit()
     {
+        SaveGame(); // leaving to the main menu (or settings) — don't lose progress since the last save
         _player.LeveledUp -= OnLevelUp;
         Game1.Instance.IsMouseVisible = true;
         _navRenderer.Dispose();
@@ -386,10 +395,17 @@ public class WorldScreen : Screen
             _prevKb = kb; return;
         }
 
-        // Interact next to a waypoint (and no NPC to talk to) — open fast travel
+        // Interact with no NPC to talk to — pick up nearby loot, else open fast travel at a
+        // waypoint (same priority as the on-screen prompt in Draw).
         if (KeyBinding.WasJustPressed(kb, _prevKb, kbb.Interact) && _nearbyNpc == null
             && !_showPause && !_showInventory && _npcDialog == null && !_isDead)
         {
+            if (IsNearLoot())
+            {
+                TryPickupNearbyLoot();
+                _prevMouse = ms; _prevKb = kb; return;
+            }
+
             var wp = NearbyWaypoint();
             if (wp != null)
             {
@@ -473,7 +489,10 @@ public class WorldScreen : Screen
         {
             _deathTimer -= dt;
             if (_deathTimer <= 0f || KeyBinding.WasJustPressed(kb, _prevKb, kbb.Respawn))
+            {
                 Respawn();
+                SaveGame(); // locks in the death XP penalty and the respawn spot
+            }
             _prevKb = kb;
             return;
         }
@@ -645,7 +664,7 @@ public class WorldScreen : Screen
                     ShowInfo(LF("mono.world.poison_tick", m.PoisonDamage), new Color(80, 200, 80));
                     if (!m.IsAlive)
                     {
-                        _player.GainXp(m.Data.Exp);
+                        // XP is granted inside OnMonsterKilled — granting it here too paid poison kills twice.
                         OnMonsterKilled(m);
                         if (m == _target) { _target = null; _autoAttacking = false; }
                     }
@@ -674,6 +693,15 @@ public class WorldScreen : Screen
         if (_infoMsgTimer          > 0f) _infoMsgTimer          -= dt;
         if (_levelUpTimer          > 0f) _levelUpTimer          -= dt;
         if (_savedFlashTimer       > 0f) _savedFlashTimer       -= dt;
+        if (!_isDead)
+        {
+            _autosaveTimer -= dt;
+            if (_autosaveTimer <= 0f)
+            {
+                SaveGame();
+                _autosaveTimer = AutosaveInterval; // also after a failed save: retry next interval, not every frame
+            }
+        }
         if (_npcDialogFeedbackTimer> 0f) _npcDialogFeedbackTimer -= dt;
 
         // Nearby-NPC detection (disabled when dialogs/menus are open)
@@ -745,6 +773,14 @@ public class WorldScreen : Screen
         _inventoryOpen || _shopOverlay.IsOpen || _questLogOverlay.IsOpen || _pauseMenu.IsOpen || _skillBarBounds.Contains(x, y);
 
     // ── Movement ──────────────────────────────────────────────────────────────
+
+    /// <summary>Same rule MoveCharacter applies when crossing faces: faces without a room, or
+    /// with an unknown room, are open; otherwise the room's level/quest requirements apply.</summary>
+    private bool CanEnterRoomId(int? roomId)
+    {
+        var room = roomId.HasValue ? WorldDataService.GetRoom(roomId.Value) : null;
+        return room == null || WorldDataService.CanEnter(_player, room);
+    }
 
     private void MoveCharacter(Vector3 dir, float dt)
     {
@@ -1146,19 +1182,43 @@ public class WorldScreen : Screen
         }
 
         // GM3: Loot drops
+        // AddItem is all-or-nothing per item. Whatever doesn't fit is dropped on the ground at
+        // the kill site (picked up later with Interact) instead of silently vanishing, which is
+        // what happened before when the inventory was full.
         var loot = LootGenerator.GetLootFor(m.Data);
         if (loot.Count > 0)
         {
+            var added   = new List<Item>();
+            var dropped = new List<Item>();
             foreach (var item in loot)
-                _player.Inventory.AddItem(item, _player);
+            {
+                int count = item.StackSize; // AddItem drains StackSize while merging into stacks
+                if (_player.Inventory.AddItem(item, _player)) added.Add(WithCount(item, count));
+                else dropped.Add(item);
+            }
 
             // UI5: brief loot notification
-            string lootLine = string.Join(", ", loot
-                .GroupBy(i => i.Name)
-                .Select(g => g.Sum(x => x.StackSize) > 1
-                    ? $"+{g.Sum(x => x.StackSize)} {g.Key}" : $"+{g.Key}"));
-            AddFloatText(lootLine, new Color(170, 210, 120));
+            if (added.Count > 0)
+                AddFloatText(LootLine(added), new Color(170, 210, 120));
+
+            if (dropped.Count > 0)
+            {
+                _lootDrops.Add(new WorldLootDrop(m.Position, dropped, gold: 0));
+                AddFloatText(L("mono.world.loot_dropped"), Theme.Error);
+            }
         }
+
+        static Item WithCount(Item item, int count)
+        {
+            var copy = item.CloneOne();
+            copy.StackSize = count;
+            return copy;
+        }
+
+        static string LootLine(List<Item> items) => string.Join(", ", items
+            .GroupBy(i => i.Name)
+            .Select(g => g.Sum(x => x.StackSize) > 1
+                ? $"+{g.Sum(x => x.StackSize)} {g.Key}" : $"+{g.Key}"));
     }
 
     private const float CritChance     = 0.20f;
@@ -1187,7 +1247,7 @@ public class WorldScreen : Screen
 
     private void TryPickupNearbyLoot()
     {
-        bool any = false;
+        bool any = false, full = false;
         for (int i = _lootDrops.Count - 1; i >= 0; i--)
         {
             var drop = _lootDrops[i];
@@ -1205,12 +1265,14 @@ public class WorldScreen : Screen
 
             foreach (var item in drop.Items.ToList())
             {
+                string name = WorldDataService.GetItemName(item); // before AddItem drains StackSize
                 if (_player.Inventory.AddItem(item, _player))
                 {
                     AudioService.Play(Sfx.PickUp, 0.6f);
-                    ShowInfo($"+ {WorldDataService.GetItemName(item)}", new Color(180, 220, 120));
+                    ShowInfo($"+ {name}", new Color(180, 220, 120));
                     drop.Items.Remove(item);
                 }
+                else full = true;
             }
 
             if (drop.IsEmpty) _lootDrops.RemoveAt(i);
@@ -1218,7 +1280,12 @@ public class WorldScreen : Screen
         }
 
         if (!any) ShowInfo(L("mono.world.nothing_nearby"), Theme.ForegroundDim);
+        else if (full) ShowInfo(L("mono.world.inventory_full"), Theme.Error);
     }
+
+    private bool IsNearLoot() => _lootDrops.Any(d => Vector3.Distance(
+        new Vector3(_pos.X, 0f, _pos.Z),
+        new Vector3(d.Position.X, 0f, d.Position.Z)) <= PickupRange);
 
     private int CalcDamage(Skill skill, WorldMonster target)
     {
@@ -1283,8 +1350,7 @@ public class WorldScreen : Screen
     /// walkable, so try a ring of offsets and take the first that lands on the navmesh.</summary>
     private void TravelTo(WorldWaypoint wp)
     {
-        var offsets = new[] { new Vector2(0f, 2.2f), new Vector2(2.2f, 0f), new Vector2(-2.2f, 0f), new Vector2(0f, -2.2f), Vector2.Zero };
-        foreach (var o in offsets)
+        foreach (var o in SpawnLocator.WaypointOffsets)
         {
             var target = new Vector2(wp.Position.X + o.X, wp.Position.Z + o.Y);
             int face = _navMesh.FindFaceIndex(target);
@@ -1305,10 +1371,16 @@ public class WorldScreen : Screen
         _isDead = false;
         _player.CurrentHealth = _player.MaxHealth;
         _player.CurrentMana   = _player.MaxMana;
-        _pos = RespawnPoint;
+
+        // Nearest discovered waypoint to where the player fell, else the origin.
+        var knownWaypoints = _waypoints
+            .Where(w => _discoveredWpRooms.Contains(w.RoomId))
+            .Select(w => new Vector2(w.Position.X, w.Position.Z));
+        var spot = SpawnLocator.ResolveRespawn(_navMesh, new Vector2(_pos.X, _pos.Z), knownWaypoints, CanEnterRoomId);
+        _pos = new Vector3(spot.X, 0f, spot.Y);
         _yaw = 0f;
 
-        int startFace = _navMesh.FindFaceIndex(new Vector2(RespawnPoint.X, RespawnPoint.Z));
+        int startFace = _navMesh.FindFaceIndex(spot);
         UpdateFace(startFace, announce: false);
         _pos.Y = TerrainHeights.GetHeight(_heights, _navMesh, _currentFace, _pos.X, _pos.Z);
 
@@ -1710,9 +1782,7 @@ public class WorldScreen : Screen
             WorldNpc? nearNpc = _worldNpcs.FirstOrDefault(n =>
                 Vector3.Distance(new Vector3(_pos.X, 0f, _pos.Z),
                                  new Vector3(n.Position.X, 0f, n.Position.Z)) <= WorldNpc.InteractRange);
-            bool nearLoot = _lootDrops.Any(d => Vector3.Distance(
-                new Vector3(_pos.X, 0f, _pos.Z),
-                new Vector3(d.Position.X, 0f, d.Position.Z)) <= PickupRange);
+            bool nearLoot = IsNearLoot();
 
             string? prompt     = null;
             Color   promptCol  = Color.White;
@@ -3091,12 +3161,40 @@ public class WorldScreen : Screen
 
     private void QuickSave()
     {
-        _player.CurrentRoomId = _currentRoom?.Id ?? _player.CurrentRoomId;
-        Myria.Mono.Services.LocalSaveService.Save(_player);
-        Myria.Mono.Services.WorldProgressService.Save(_player.Name, _discoveredWpRooms, _visitedFaces);
-        _savedFlashTimer = SavedFlashTime;
-        _showPause       = false;
+        if (SaveGame()) _savedFlashTimer = SavedFlashTime;
+        _showPause = false;
     }
+
+    /// <summary>
+    /// Writes the character and its world progress (incl. exact position). Used by quicksave and
+    /// every autosave trigger. Never throws: a failed save (disk full, file locked) is logged and
+    /// shown, but must not take the player to the crash screen or block leaving the world.
+    /// </summary>
+    private bool SaveGame()
+    {
+        // Saving a dead character would store 0 HP at the death spot; finish the respawn first
+        // (the XP penalty was already applied in TriggerDeath, so it can't be dodged by quitting).
+        if (_isDead) Respawn();
+
+        try
+        {
+            _player.CurrentRoomId = _currentRoom?.Id ?? _player.CurrentRoomId;
+            Myria.Mono.Services.LocalSaveService.Save(_player);
+            Myria.Mono.Services.WorldProgressService.Save(_player.Name, _discoveredWpRooms, _visitedFaces,
+                                                          (_pos.X, _pos.Z));
+            _autosaveTimer = AutosaveInterval;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            CrashLogService.Write("WorldScreen: saving character", ex);
+            AddFloatText(L("mono.world.save_failed"), Theme.Error);
+            return false;
+        }
+    }
+
+    /// <summary>Window closed while in the world (ScreenManager forwards Game.Exiting).</summary>
+    public override void OnAppExiting() => SaveGame();
 
     private void DrawSavedFlash(SpriteBatch sb)
     {

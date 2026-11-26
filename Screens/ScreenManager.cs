@@ -71,4 +71,10 @@ public class ScreenManager
     {
         _current?.OnTextInput(c);
     }
+
+    public void OnAppExiting()
+    {
+        try { _current?.OnAppExiting(); }
+        catch { /* shutting down — nothing useful left to do with the error */ }
+    }
 }

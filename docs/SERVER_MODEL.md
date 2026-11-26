@@ -105,10 +105,10 @@ The proposed step: introduce an action backend interface (`IGameActions`: `Attac
 
 ## Bugs found during the survey (separate from this decision)
 
-- **Mono, double XP on poison kills:** the poison tick calls `_player.GainXp(...)` and then `OnMonsterKilled(m)`, which grants XP again (`WorldScreen.cs:648-649` and `:1126`).
-- **Mono, dead ground-loot path:** `TryPickupNearbyLoot` (`:1188`) reads `_lootDrops`, but nothing ever adds to it. Loot goes straight into the inventory instead.
-- **Mono, position isn't restored on load:** `_pos` starts at `Vector3.Zero`. `CurrentRoomId` is saved but never used to place the player, and respawn also returns to the origin.
-- **Mono, no autosave:** progress is only saved by the quicksave key or the pause menu, not on exit or death.
+- ✅ *Fixed 2026-11-26:* **Mono, double XP on poison kills:** the poison tick called `_player.GainXp(...)` and then `OnMonsterKilled(m)`, which granted XP again.
+- ✅ *Fixed 2026-11-26:* **Mono, dead ground-loot path:** nothing ever added to `_lootDrops`, and loot that didn't fit a full inventory silently vanished. Overflow loot now drops at the kill site and is picked up with Interact.
+- ✅ *Fixed 2026-11-26:* **Mono, position wasn't restored on load:** the exact position is now saved in `world-{name}.json` (`World/SpawnLocator.cs`, falling back to the saved room, then the origin). Respawn now goes to the nearest discovered waypoint.
+- ✅ *Fixed 2026-11-26:* **Mono, no autosave:** the game now autosaves every 60 s, after respawn, on leaving the world screen and on window close. Save failures are logged and shown instead of crashing.
 - **Realm server, `JoinRoom` has no overworld adjacency check** (`GameHub.cs:557-614`). Only dungeon rooms check exits (`DungeonRun.CanMove`), so a client can move to any overworld room whose requirements it meets. This is the other agent's area (v0.3).
 - **Realm server, solo combat wins aren't persisted immediately:** `RunCombatAction` doesn't save. Progress stays in memory until another save path runs (disconnect, heal, trade, …).
 

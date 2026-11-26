@@ -16,4 +16,7 @@ public abstract class Screen
     public abstract void Draw(SpriteBatch sb);
 
     public virtual void OnTextInput(char c) { }
+
+    /// <summary>The game window is closing. Last chance to persist state; must not throw.</summary>
+    public virtual void OnAppExiting() { }
 }

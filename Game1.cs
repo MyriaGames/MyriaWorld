@@ -52,6 +52,8 @@ public class Game1 : Game
 
         _screenManager = new ScreenManager(GraphicsDevice, Content, Window);
         Window.TextInput += (_, e) => _screenManager.OnTextInput(e.Character);
+        // Closing the window mid-game (X button / Alt+F4) — lets WorldScreen autosave.
+        Exiting += (_, _) => _screenManager.OnAppExiting();
         base.Initialize();
     }
 

@@ -11,15 +11,20 @@ namespace Myria.Mono.Services;
 /// </summary>
 public static class WorldProgressService
 {
-    public sealed record Progress(List<int> DiscoveredWaypointRooms, List<int> VisitedFaces);
+    /// <param name="PosX">Last saved world X (navmesh plane). Null in files written before positions were saved.</param>
+    /// <param name="PosZ">Last saved world Z (navmesh plane).</param>
+    public sealed record Progress(List<int> DiscoveredWaypointRooms, List<int> VisitedFaces,
+                                  float? PosX = null, float? PosZ = null);
 
     private static string PathFor(string name) => Path.Combine("Data", "saves", $"world-{name}.json");
 
-    public static void Save(string name, IEnumerable<int> discoveredWaypointRooms, IEnumerable<int> visitedFaces)
+    public static void Save(string name, IEnumerable<int> discoveredWaypointRooms, IEnumerable<int> visitedFaces,
+                            (float X, float Z)? position = null)
     {
         Directory.CreateDirectory(Path.Combine("Data", "saves"));
         File.WriteAllText(PathFor(name), JsonSerializer.Serialize(
-            new Progress(discoveredWaypointRooms.Distinct().ToList(), visitedFaces.Distinct().ToList())));
+            new Progress(discoveredWaypointRooms.Distinct().ToList(), visitedFaces.Distinct().ToList(),
+                         position?.X, position?.Z)));
     }
 
     /// <summary>Missing or corrupt files degrade to "nothing explored yet" rather than throwing —
@@ -32,7 +37,13 @@ public static class WorldProgressService
             if (File.Exists(path))
             {
                 var p = JsonSerializer.Deserialize<Progress>(File.ReadAllText(path));
-                if (p != null) return new Progress(p.DiscoveredWaypointRooms ?? new(), p.VisitedFaces ?? new());
+                if (p != null)
+                {
+                    // Reject NaN/Infinity from a hand-edited or damaged file; the caller falls back.
+                    bool posOk = p.PosX is { } x && p.PosZ is { } z && float.IsFinite(x) && float.IsFinite(z);
+                    return new Progress(p.DiscoveredWaypointRooms ?? new(), p.VisitedFaces ?? new(),
+                                        posOk ? p.PosX : null, posOk ? p.PosZ : null);
+                }
             }
         }
         catch { /* fall through to empty */ }

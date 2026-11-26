@@ -1486,6 +1486,8 @@
     "mono.world.need_axe":  "Benötigt eine Holzfälleraxt",
     "mono.world.need_tool":  "Benötigtes Werkzeug fehlt",
     "mono.world.inventory_full":  "Inventar voll",
+    "mono.world.loot_dropped":  "Inventar voll - Beute liegt auf dem Boden",
+    "mono.world.save_failed":  "Speichern fehlgeschlagen!",
     "mono.world.not_ready":  "Nicht bereit",
     "mono.world.not_enough_mana":  "Nicht genug Mana",
     "mono.world.no_target":  "Kein Ziel",
