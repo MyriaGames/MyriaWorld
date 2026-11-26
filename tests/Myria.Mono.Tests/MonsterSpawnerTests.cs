@@ -1,0 +1,93 @@
+using Microsoft.Xna.Framework;
+using Myria.Lib.Core.Entities;
+using Myria.Lib.Core.Entities.Maps;
+using Myria.Lib.Core.Entities.Monsters;
+using Myria.Mono.World;
+using Xunit;
+
+namespace Myria.Mono.Tests;
+
+/// <summary>
+/// MonsterSpawner.Spawn is pure data logic (NavMesh/Room/Zone are plain data, no GraphicsDevice
+/// involved), unlike most of Mono's world code — worth covering directly rather than only via
+/// smoke-testing the running game, since "rooms should have a good amount of monsters" is
+/// otherwise only checkable by eyeballing a live session.
+/// </summary>
+public class MonsterSpawnerTests
+{
+    // A single square face spanning (0,0)-(10,10) — plenty of room for the 4-6 unit spawn zones.
+    private static NavMesh MakeSquareMesh()
+    {
+        var verts = new[] { new Vector2(0, 0), new Vector2(10, 0), new Vector2(10, 10), new Vector2(0, 10) };
+        var face  = new NavFace { VertexIndices = [0, 1, 2, 3], RoomId = 1 };
+        return new NavMesh(verts, [face]);
+    }
+
+    private static Room MakeMonsterRoom()
+    {
+        var monster = new Monster(1, "Goblin", new Stats { Strength = 8 }, "", 5);
+        return new Room("Test Room", "") { HasMonsters = true, Monsters = [monster] };
+    }
+
+    [Fact]
+    public void SpawnsSeveralMonstersPerZone()
+    {
+        var mesh  = MakeSquareMesh();
+        var room  = MakeMonsterRoom();
+        var zones = new[] { new MonsterSpawnZones.Zone(new Vector2(5, 5), 3f) };
+
+        var spawned = MonsterSpawner.Spawn(mesh, 0, room, zones);
+
+        Assert.InRange(spawned.Count, 3, 5); // MinPerZone..MaxPerZone for a single zone
+    }
+
+    [Fact]
+    public void SpawnsMoreMonstersWithMoreZones()
+    {
+        var mesh  = MakeSquareMesh();
+        var room  = MakeMonsterRoom();
+        var zones = new[]
+        {
+            new MonsterSpawnZones.Zone(new Vector2(3, 3), 2f),
+            new MonsterSpawnZones.Zone(new Vector2(7, 7), 2f),
+        };
+
+        var spawned = MonsterSpawner.Spawn(mesh, 0, room, zones);
+
+        Assert.InRange(spawned.Count, 6, 10); // two zones, MinPerZone..MaxPerZone each
+    }
+
+    [Fact]
+    public void FallsBackToFaceWideSpawnWhenNoZonesExist()
+    {
+        var mesh = MakeSquareMesh();
+        var room = MakeMonsterRoom();
+
+        var spawned = MonsterSpawner.Spawn(mesh, 0, room, []);
+
+        Assert.InRange(spawned.Count, 3, 5); // same batch size as one zone, not zero
+    }
+
+    [Fact]
+    public void EveryMonsterLandsInsideTheRequestedFace()
+    {
+        var mesh  = MakeSquareMesh();
+        var room  = MakeMonsterRoom();
+        var zones = new[] { new MonsterSpawnZones.Zone(new Vector2(5, 5), 4f) };
+
+        var spawned = MonsterSpawner.Spawn(mesh, 0, room, zones);
+
+        Assert.All(spawned, m =>
+            Assert.Equal(0, mesh.FindFaceIndex(new Vector2(m.Position.X, m.Position.Z))));
+    }
+
+    [Fact]
+    public void RoomWithNoMonsterTemplatesSpawnsNothing()
+    {
+        var mesh = MakeSquareMesh();
+        var room = new Room("Test Room", "") { HasMonsters = true, Monsters = [] };
+        var zones = new[] { new MonsterSpawnZones.Zone(new Vector2(5, 5), 3f) };
+
+        Assert.Empty(MonsterSpawner.Spawn(mesh, 0, room, zones));
+    }
+}

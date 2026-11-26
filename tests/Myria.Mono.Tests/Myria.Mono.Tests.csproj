@@ -1,0 +1,57 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Must match Myria.Mono's own TFM. -->
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+  <!-- Myria.Mono is a WinExe; referencing it from a test project is supported and gives access
+       to its services (settings, saves) without duplicating any of them. Tests must stick to
+       logic that doesn't touch GraphicsDevice/Game1 (nothing here does). -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\Myria.Mono.csproj" />
+  </ItemGroup>
+
+  <!-- Item/quest lookups (ItemFactory, QuestManager) resolve through Myria.Lib.Core's registries,
+       which are populated from this content. Linked from the canonical copy, as every other
+       project in the solution does. -->
+  <ItemGroup>
+    <Content Include="..\..\..\Myria.Lib\Myria.Lib.Core\Data\common\**\*.json" LinkBase="Data\common\">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <!-- Mono's own locale files (not Myria.Lib.Core's) — WorldDataService.Localize resolves
+         Mono's UI-chrome "mono.*" keys through these, and they're a superset of Lib.Core's
+         game-data keys, so this also covers item/room/quest display-name resolution. -->
+    <Content Include="..\..\Data\locales\**\*.json" LinkBase="Data\locales\">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <!-- The real placeholder voice clips shipped for co1_first_day — lets a test confirm they're
+         actually valid, loadable WAV files, not just that a missing path degrades safely. -->
+    <Content Include="..\..\Data\voice\**\*.wav" LinkBase="Data\voice\">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <!-- Mono keeps its own duplicate of classes.json rather than referencing Myria.Lib.Core's —
+         linked to a separate path (not Data\common\) so it doesn't collide with the Lib.Core copy
+         above, which GameDataFixture/ClassProfile.All load from. A dedicated test reads this one
+         directly to catch the two copies drifting apart, which already happened once. -->
+    <Content Include="..\..\Data\common\classes.json" Link="MonoShippedData\classes.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <!-- Same duplication as classes.json above (Mono ships its own monsters.json) — a dedicated
+         test compares this one against Myria.Lib.Core's canonical copy field-for-field. -->
+    <Content Include="..\..\Data\common\monsters.json" Link="MonoShippedData\monsters.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+</Project>
