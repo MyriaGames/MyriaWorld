@@ -1425,8 +1425,7 @@ public class WorldScreen : Screen
         // Deaggro all known monsters so they don't instantly re-engage
         foreach (var (_, list) in _faceMonsters)
             foreach (var m in list)
-                if (m.State == MonsterAiState.Aggroed)
-                    m.State = MonsterAiState.Idle;
+                m.Sim.Deaggro();
     }
 
     // ── Draw ──────────────────────────────────────────────────────────────────

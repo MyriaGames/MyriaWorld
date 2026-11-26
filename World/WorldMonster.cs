@@ -2,147 +2,81 @@ using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Myria.Lib.Core.Entities.Monsters;
 using Myria.Lib.Core.Systems.Enums;
+using Myria.World.Monsters;
 
 namespace Myria.Mono.World;
 
-public enum MonsterAiState { Idle, Aggroed, Dead }
-
 /// <summary>
-/// A live monster entity in the 3D world.  Wraps a cloned Myria.Lib.Core Monster so the
-/// shared template is never mutated.  Handles its own simple AI and pre-bakes its
-/// local-space mesh so Draw needs only a matrix swap per monster.
+/// Client-side view of a live monster: a <see cref="SimMonster"/> (gameplay state and behaviour,
+/// shared with the Mono realm via Myria.World) plus what only the client needs: a pre-baked
+/// local-space mesh, the hit flash and the height above the navmesh plane. The gameplay properties
+/// just forward to <see cref="Sim"/>, so callers keep using one object.
 /// </summary>
 public sealed class WorldMonster
 {
-    // ── Identity ──────────────────────────────────────────────────────────────
-    public Monster        Data          { get; }
-    public MonsterAiState State         { get; set; } = MonsterAiState.Idle;
+    /// <summary>The shared simulation state; the realm runs the same type authoritatively.</summary>
+    public SimMonster Sim { get; }
 
-    // ── Spatial state ─────────────────────────────────────────────────────────
-    public Vector3 Position      { get; set; }
-    public Vector3 SpawnPosition { get; }           // world position at spawn time
-    public float   Yaw           { get; set; }
-    public int     SpawnFace     { get; }           // navmesh face the monster lives in
+    // ── Gameplay (forwarded to Sim) ───────────────────────────────────────────
+    public Monster        Data  => Sim.Data;
+    public MonsterAiState State { get => Sim.State; set => Sim.State = value; }
 
-    // ── Convenience ───────────────────────────────────────────────────────────
-    public bool IsAlive     => Data.CurrentHealth > 0;
-    public bool IsRespawning => !IsAlive && _respawnTimer >= 0f;
-    public float RespawnTimeRemaining => _respawnTimer;
+    public bool  IsAlive              => Sim.IsAlive;
+    public bool  IsRespawning         => Sim.IsRespawning;
+    public float RespawnTimeRemaining => Sim.RespawnTimeRemaining;
+    public float Yaw       { get => Sim.Yaw; set => Sim.Yaw = value; }
+    public int   SpawnFace => Sim.SpawnFace;
 
-    // ── Combat VFX & status ───────────────────────────────────────────────────
-    /// <summary>Seconds remaining for white hit-flash overlay. Set externally on damage.</summary>
+    public float PoisonTimer  { get => Sim.PoisonTimer;  set => Sim.PoisonTimer  = value; }
+    public float PoisonTick   { get => Sim.PoisonTick;   set => Sim.PoisonTick   = value; }
+    public int   PoisonDamage { get => Sim.PoisonDamage; set => Sim.PoisonDamage = value; }
+    public float StunTimer    { get => Sim.StunTimer;    set => Sim.StunTimer    = value; }
+    public bool  IsPoisoned => Sim.IsPoisoned;
+    public bool  IsStunned  => Sim.IsStunned;
+
+    // ── Spatial (XZ from Sim, height kept here) ───────────────────────────────
+    private float _height;
+    private readonly float _spawnHeight;
+
+    /// <summary>World position: XZ is the simulation's, Y the height the client keeps for drawing.</summary>
+    public Vector3 Position
+    {
+        get => new(Sim.Position.X, _height, Sim.Position.Y);
+        set { Sim.Position = new System.Numerics.Vector2(value.X, value.Z); _height = value.Y; }
+    }
+
+    public Vector3 SpawnPosition => new(Sim.SpawnPosition.X, _spawnHeight, Sim.SpawnPosition.Y);
+
+    // ── Client-only ───────────────────────────────────────────────────────────
+    /// <summary>Seconds remaining for the white hit-flash overlay. Set externally on damage.</summary>
     public float HitFlashTimer { get; set; }
-    /// <summary>Seconds of poison remaining.</summary>
-    public float PoisonTimer   { get; set; }
-    /// <summary>Poison DoT tick countdown (1 dmg per second).</summary>
-    public float PoisonTick    { get; set; }
-    /// <summary>Damage dealt per poison tick.</summary>
-    public int   PoisonDamage  { get; set; }
-    /// <summary>Seconds of stun remaining. AI is skipped while > 0.</summary>
-    public float StunTimer     { get; set; }
 
-    public bool IsPoisoned => PoisonTimer > 0f;
-    public bool IsStunned  => StunTimer  > 0f;
-
-    // ── Pre-baked local-space mesh ────────────────────────────────────────────
     public VertexPositionColorTexture[] MeshVerts { get; }
-    public int[]                 MeshIdx   { get; }
-
-    // ── AI tuning ─────────────────────────────────────────────────────────────
-    private const float AggroRadius    = 10f;
-    private const float LeashRadius    = 20f;   // deaggro past this distance
-    private const float AttackRadius   = 2.2f;
-    private const float MoveSpeed      = 2.5f;
-    private const float AttackInterval = 1.8f;
-
-    private float _attackTimer  = AttackInterval;
-    private float _respawnTimer = -1f;          // -1 = not yet started
-
-    // ─────────────────────────────────────────────────────────────────────────
+    public int[]                        MeshIdx   { get; }
 
     public WorldMonster(Monster template, Vector3 position, int spawnFace)
     {
-        Data          = template.Clone();
-        Position      = position;
-        SpawnPosition = position;
-        SpawnFace     = spawnFace;
-
+        Sim          = new SimMonster(template, new System.Numerics.Vector2(position.X, position.Z), spawnFace);
+        _height      = position.Y;
+        _spawnHeight = position.Y;
         (MeshVerts, MeshIdx) = BuildMesh(template.Type);
     }
 
-    // ── AI ────────────────────────────────────────────────────────────────────
+    /// <summary>Offline: the local player is the only possible target (id 0).</summary>
+    public const int LocalPlayerId = 0;
 
     /// <summary>
-    /// Advances AI for one frame.
-    /// <paramref name="dealDamage"/> is called with the raw hit amount when the
-    /// monster lands a melee attack on the player.
+    /// Advances the monster one frame against the local player.
+    /// <paramref name="dealDamage"/> is called with the raw hit amount when it lands a melee attack.
     /// </summary>
-    public void Update(float dt, Vector3 playerPos, NavMesh navMesh,
-                       Action<int> dealDamage)
+    public void Update(float dt, Vector3 playerPos, NavMesh navMesh, Action<int> dealDamage)
     {
-        if (!IsAlive)
+        var target = new AiTarget(LocalPlayerId, new System.Numerics.Vector2(playerPos.X, playerPos.Z));
+        bool respawned = Sim.Update(dt, [target], navMesh, (_, dmg) => dealDamage(dmg));
+        if (respawned)
         {
-            State = MonsterAiState.Dead;
-            if (_respawnTimer < 0f) _respawnTimer = Data.RespawnSeconds;
-            _respawnTimer -= dt;
-            if (_respawnTimer <= 0f)
-            {
-                Data.CurrentHealth = Data.MaxHealth;
-                Position      = SpawnPosition;
-                Yaw           = 0f;
-                State         = MonsterAiState.Idle;
-                _attackTimer  = AttackInterval;
-                _respawnTimer = -1f;
-                HitFlashTimer = 0f;
-                PoisonTimer   = 0f;
-                StunTimer     = 0f;
-            }
-            return;
-        }
-
-        // Stunned: pause AI, let timer tick in WorldScreen
-        if (StunTimer > 0f) return;
-
-        float dist = Vector3.Distance(
-            new Vector3(Position.X, 0f, Position.Z),
-            new Vector3(playerPos.X, 0f, playerPos.Z));
-
-        switch (State)
-        {
-            case MonsterAiState.Idle:
-                if (dist <= AggroRadius)
-                    State = MonsterAiState.Aggroed;
-                break;
-
-            case MonsterAiState.Aggroed:
-                if (dist > LeashRadius)
-                {
-                    State = MonsterAiState.Idle;
-                    break;
-                }
-
-                if (dist > AttackRadius)
-                {
-                    // Walk toward player, stay within spawn face
-                    Vector3 dir = new Vector3(playerPos.X - Position.X, 0f, playerPos.Z - Position.Z);
-                    if (dir.LengthSquared() > 0.001f) dir.Normalize();
-                    Vector3 candidate = Position + dir * MoveSpeed * dt;
-                    var     xz        = new Vector2(candidate.X, candidate.Z);
-                    if (navMesh.FindFaceIndex(xz) == SpawnFace)
-                        Position = candidate;
-                    Yaw = MathF.Atan2(dir.X, dir.Z);
-                }
-                else
-                {
-                    // In melee range — attack on timer
-                    _attackTimer -= dt;
-                    if (_attackTimer <= 0f)
-                    {
-                        dealDamage(Data.DealPhysicalDamage());
-                        _attackTimer = AttackInterval;
-                    }
-                }
-                break;
+            _height       = _spawnHeight;
+            HitFlashTimer = 0f;
         }
     }
 

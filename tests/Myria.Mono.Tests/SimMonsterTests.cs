@@ -1,0 +1,160 @@
+using System.Numerics;
+using Myria.Lib.Core.Entities;
+using Myria.Lib.Core.Entities.Monsters;
+using Myria.World.Monsters;
+using Myria.World.Navigation;
+using Xunit;
+
+namespace Myria.Mono.Tests;
+
+/// <summary>
+/// Monster behaviour in Myria.World (P0, option A): the same code runs offline in the client and
+/// authoritatively on the Mono realm, so it's pinned here without any graphics.
+/// </summary>
+public class SimMonsterTests
+{
+    // Face 0: x 0..100, z 0..100 (the monster's home). Face 1: x 100..200 (somewhere else).
+    private static readonly NavMesh Mesh = new(
+        [new(0, 0), new(100, 0), new(200, 0), new(0, 100), new(100, 100), new(200, 100)],
+        [
+            new NavFace { VertexIndices = [0, 1, 4, 3] },
+            new NavFace { VertexIndices = [1, 2, 5, 4] },
+        ]);
+
+    private static SimMonster NewMonster(Vector2 at, float respawnSeconds = 5f)
+    {
+        var template = new Monster(1, "Goblin", new Stats { Strength = 8 }, "", 5) { RespawnSeconds = respawnSeconds };
+        return new SimMonster(template, at, spawnFace: 0);
+    }
+
+    private static bool Step(SimMonster m, float dt, List<(int, int)> hits, params AiTarget[] targets)
+        => m.Update(dt, targets, Mesh, (id, dmg) => hits.Add((id, dmg)));
+
+    [Fact]
+    public void StaysIdle_UntilATargetComesWithinAggroRange()
+    {
+        var m = NewMonster(new(50, 50));
+        Step(m, 0.1f, new(), new AiTarget(1, new(50 + SimMonster.AggroRadius + 1, 50)));
+        Assert.Equal(MonsterAiState.Idle, m.State);
+
+        Step(m, 0.1f, new(), new AiTarget(1, new(50 + SimMonster.AggroRadius - 1, 50)));
+        Assert.Equal(MonsterAiState.Aggroed, m.State);
+        Assert.Equal(1, m.TargetId);
+    }
+
+    [Fact]
+    public void AggrosOnTheNearestOfSeveralTargets()
+    {
+        var m = NewMonster(new(50, 50));
+        Step(m, 0.1f, new(), new AiTarget(7, new(58, 50)), new AiTarget(9, new(53, 50)));
+        Assert.Equal(9, m.TargetId);
+    }
+
+    [Fact]
+    public void KeepsChasingItsTarget_EvenIfSomeoneElseIsCloser()
+    {
+        // Two players fighting the same monster: it doesn't flip-flop every tick.
+        var m = NewMonster(new(50, 50));
+        Step(m, 0.1f, new(), new AiTarget(1, new(55, 50)));
+        Step(m, 0.1f, new(), new AiTarget(1, new(57, 50)), new AiTarget(2, new(51, 50)));
+        Assert.Equal(1, m.TargetId);
+    }
+
+    [Fact]
+    public void ChasesTowardTheTarget()
+    {
+        var m = NewMonster(new(50, 50));
+        var target = new AiTarget(1, new(58, 50));
+        Step(m, 0.1f, new(), target);            // aggro
+        Step(m, 1f, new(), target);              // chase for a second
+        Assert.Equal(50 + SimMonster.MoveSpeed, m.Position.X, 3);
+        Assert.Equal(50, m.Position.Y, 3);
+    }
+
+    [Fact]
+    public void NeverLeavesItsSpawnFace()
+    {
+        var m = NewMonster(new(99, 50));
+        var target = new AiTarget(1, new(106, 50)); // across the edge, on face 1
+        Step(m, 0.1f, new(), target);
+        for (int i = 0; i < 20; i++) Step(m, 0.5f, new(), target);
+        Assert.Equal(0, Mesh.FindFaceIndex(m.Position));
+    }
+
+    [Fact]
+    public void GivesUp_PastLeashRange_OrWhenTheTargetIsGone()
+    {
+        var m = NewMonster(new(50, 50));
+        Step(m, 0.1f, new(), new AiTarget(1, new(55, 50)));
+        Step(m, 0.1f, new(), new AiTarget(1, new(50 + SimMonster.LeashRadius + 1, 50)));
+        Assert.Equal(MonsterAiState.Idle, m.State);
+        Assert.Null(m.TargetId);
+
+        Step(m, 0.1f, new(), new AiTarget(1, new(55, 50)));
+        Step(m, 0.1f, new()); // target logged off / died
+        Assert.Equal(MonsterAiState.Idle, m.State);
+    }
+
+    [Fact]
+    public void AttacksItsTarget_OncePerAttackInterval_InMeleeRange()
+    {
+        var m = NewMonster(new(50, 50));
+        var hits = new List<(int, int)>();
+        var target = new AiTarget(4, new(51, 50)); // within AttackRadius
+        Step(m, 0.1f, hits, target);               // aggro
+        Step(m, SimMonster.AttackInterval - 0.1f, hits, target);
+        Assert.Empty(hits);
+        Step(m, 0.2f, hits, target);
+        Assert.Single(hits);
+        Assert.Equal(4, hits[0].Item1);
+    }
+
+    [Fact]
+    public void Stunned_DoesNothing()
+    {
+        var m = NewMonster(new(50, 50));
+        m.StunTimer = 5f;
+        Step(m, 1f, new(), new AiTarget(1, new(52, 50)));
+        Assert.Equal(MonsterAiState.Idle, m.State);
+    }
+
+    [Fact]
+    public void Dead_RespawnsAtItsSpawnPoint_WithFullHealth_AfterRespawnSeconds()
+    {
+        var m = NewMonster(new(50, 50), respawnSeconds: 3f);
+        var target = new AiTarget(1, new(58, 50));
+        Step(m, 0.1f, new(), target);
+        Step(m, 1f, new(), target);               // moved away from spawn
+        m.PoisonTimer = 4f;
+        m.Data.CurrentHealth = 0;
+
+        Assert.False(Step(m, 2f, new(), target));
+        Assert.Equal(MonsterAiState.Dead, m.State);
+        Assert.True(m.IsRespawning);
+
+        Assert.True(Step(m, 1.5f, new(), target)); // reports the respawn
+        Assert.Equal(MonsterAiState.Idle, m.State);
+        Assert.Equal(m.Data.MaxHealth, m.Data.CurrentHealth);
+        Assert.Equal(new Vector2(50, 50), m.Position);
+        Assert.Equal(0f, m.PoisonTimer);
+    }
+
+    [Fact]
+    public void Deaggro_ForgetsTheTarget()
+    {
+        var m = NewMonster(new(50, 50));
+        Step(m, 0.1f, new(), new AiTarget(1, new(55, 50)));
+        m.Deaggro();
+        Assert.Equal(MonsterAiState.Idle, m.State);
+        Assert.Null(m.TargetId);
+    }
+
+    [Fact]
+    public void UsesAClone_NeverTheSharedTemplate()
+    {
+        var template = new Monster(1, "Goblin", new Stats { Strength = 8 }, "", 5);
+        var m = new SimMonster(template, new(50, 50), 0);
+        m.Data.CurrentHealth = 0;
+        Assert.NotEqual(0, template.CurrentHealth);
+    }
+}
