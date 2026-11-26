@@ -1,12 +1,12 @@
 # Mono online play: server model options
 
-Status: **partly decided** (2026-11-26). Blocks SV4–SV6, NA1–NA4 and MP1–MP8 in [TODO.md](../TODO.md).
+Status: **decided: option A on a separate Mono realm** (2026-11-26). The plan is in [Plan for option A](#plan-for-option-a) at the end; everything above it is the original analysis.
 
 **Decided by the owner (2026-11-26):**
 - **Mono gets its own realm server.** Only the Auth server (login) is shared with WPF/Console, and Mono characters live only on Mono realms. That settles the "same realm or Mono realms" question below, and with it option C (sharing the turn-based realm).
 - **Mono targets v0.3, not v0.2 parity.** It reads Lib v0.3's game data directly (no more copies).
 
-**Still open:** how combat authority works on the Mono realm. That means option **A** (server runs the world) or **B** (client simulates, server decides outcomes), with B still recommended. Option D (social only) would contradict having a Mono realm at all.
+- **Option A: the Mono realm runs the world.** The owner wants players fighting the same monster together from the start, which B can't do without a later rework. B (the original recommendation below) is rejected.
 
 ## The problem
 
@@ -123,7 +123,7 @@ The proposed step: introduce an action backend interface (`IGameActions`: `Attac
 - **Realm server, `JoinRoom` has no overworld adjacency check** (`GameHub.cs:557-614`). Only dungeon rooms check exits (`DungeonRun.CanMove`), so a client can move to any overworld room whose requirements it meets. This is the other agent's area (v0.3).
 - **Realm server, solo combat wins aren't persisted immediately:** `RunCombatAction` doesn't save. Progress stays in memory until another save path runs (disconnect, heal, trade, …).
 
-## Recommendation
+## Recommendation (superseded: option A was chosen, see the plan at the end)
 
 **B on separate Mono realms, with the `IGameActions` refactor first.** It meets the server's anti-cheat rule without inventing a tick-loop server, reuses the existing hub services for everything except combat and position, and keeps an upgrade path to A when shared monsters are needed for MP4.
 
@@ -135,9 +135,50 @@ Suggested phasing:
 5. **NA1–NA3 + MP1:** position sync and other players in the world.
 6. **Later:** move encounter state to shared, server-ticked monsters (option A) if and when group combat (MP4) needs it.
 
-## Questions for the owner
+## Questions for the owner (answered 2026-11-26)
 
-1. Should a character be playable in **both** WPF/Console and Mono? A yes points to C. A no points to separate realms with B or A.
-2. Is **shared-world combat** (two players hitting the same monster) needed soon, or can it wait? Soon pushes toward A from the start.
-3. How much **position/speed cheating** is tolerable, given that progress itself would be server-computed under A or B?
-4. Server work lands in `Myria.Server.Realm` and `Myria.Lib` on the v0.3 branch that the other agent is working on. Who does it, and in what order relative to their work?
+1. Should a character be playable in **both** WPF/Console and Mono? **No:** Mono gets its own realm; only Auth is shared.
+2. Is **shared-world combat** needed soon? **Yes, from the start:** option A.
+3. How much **position/speed cheating** is tolerable? Moot under A: the server owns positions.
+4. Who does the server work? Open, see the plan below.
+
+## Plan for option A
+
+### Shape
+
+```
+            Auth server (shared, unchanged: login + JWT, realm directory)
+                 │ JWT
+   ┌─────────────┴──────────────┐
+   │                            │
+Mono client ◄── SignalR ──► Mono realm server (new)
+ render, input,                 ├─ tick loop per zone (~20 Hz): movement, monster AI,
+ prediction, interpolation      │  combat, respawns, vitals
+   │                            ├─ characters + persistence (own DB)
+   └── offline: same sim,       └─ non-combat actions (shop/craft/quests) via Lib
+       in-process host
+            both use: Myria.World (shared, XNA-free simulation) + Myria.Lib (game data and rules)
+```
+
+- **One simulation, two hosts.** The real-time world (navmesh, spawn zones, monster AI, combat formulas, HP/MP rules) moves out of `WorldScreen` into a shared library, **Myria.World**, with no MonoGame or graphics dependency (`System.Numerics` instead of XNA math). The Mono realm server runs it authoritatively. Offline play runs the *same* code in-process, so the client always talks to a simulation host: in-process offline, remote online. Offline and online can't drift apart, and the `IGameActions` seam from slices 1 and 3 becomes this host interface.
+- **Mono realm server:** a new ASP.NET Core project, not an extension of `GameHub`, whose turn-based, request-driven model doesn't fit. It validates the Auth server's JWTs with the shared signing key, as every realm does. It has its own database for Mono characters and uses Lib for data and rules (classes, items, quests, crafting, gathering).
+- **Netcode:** the client sends input (movement direction plus sequence number, target, skill use). The server sends state snapshots for nearby entities at 10–20 Hz. The client predicts its own movement and reconciles with the server, and interpolates everything else (NA2). Interest management by room/face groups (NA3). SignalR first, since the infrastructure exists; the transport is kept behind an interface so it can change later (NA1).
+- **Auth realm directory:** add a client/ruleset field so Mono lists only Mono realms and WPF/Console only theirs (small Auth change).
+
+### Phases
+
+| # | Phase | Where | Result |
+|---|---|---|---|
+| P0 | Extract the simulation into **Myria.World**; offline Mono runs through an in-process host. Covers the remaining refactor (slice 2: combat, kill rewards, HP/MP) | client + new shared lib | Same game offline, but the world logic is server-ready and unit-testable |
+| P1 | Mono realm skeleton: JWT auth, character list/create/delete/load (SV5 on the Mono realm); Auth realm directory gets a client field | new server, Auth | Log in, pick a Mono realm, manage characters |
+| P2 | Server tick loop running Myria.World: authoritative movement, monsters, combat for one player; client prediction and interpolation | server + client | Play online alone; the server decides everything |
+| P3 | Several players in one zone: see each other (MP1), **fight the same monsters**, interest management (NA1–NA3), group rules (XP/loot sharing, tagging) | server + client | The goal: fighting together |
+| P4 | Non-combat actions online (shop, craft, quests, gather) through the host interface; chat, parties (MP2–MP3) | server + client | Feature-complete online loop |
+
+P0 is client-side work that's useful even if server work starts later: it's the prerequisite for everything else, and it keeps offline play working.
+
+### Open questions
+
+1. **Where do Myria.World and the Mono realm server live?** A new project in the Myria.Mono repo, a new repo (e.g. alongside `Myria.Server.Realm`), or partly in Myria.Lib (the v0.3 session's repo)?
+2. **Who builds the server:** this Mono session, the v0.3 session, or both, split by phase?
+3. Tick rate and snapshot rate. Proposal: 20 Hz simulation, 10–20 Hz snapshots, tuned in P2.
