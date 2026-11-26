@@ -1,6 +1,12 @@
 # Mono online play: server model options
 
-Status: **decision needed** (2026-11-26). Blocks SV4–SV6, NA1–NA4 and MP1–MP8 in [TODO.md](../TODO.md).
+Status: **partly decided** (2026-11-26). Blocks SV4–SV6, NA1–NA4 and MP1–MP8 in [TODO.md](../TODO.md).
+
+**Decided by the owner (2026-11-26):**
+- **Mono gets its own realm server.** Only the Auth server (login) is shared with WPF/Console, and Mono characters live only on Mono realms. That settles the "same realm or Mono realms" question below, and with it option C (sharing the turn-based realm).
+- **Mono targets v0.3, not v0.2 parity.** It reads Lib v0.3's game data directly (no more copies).
+
+**Still open:** how combat authority works on the Mono realm. That means option **A** (server runs the world) or **B** (client simulates, server decides outcomes), with B still recommended. Option D (social only) would contradict having a Mono realm at all.
 
 ## The problem
 

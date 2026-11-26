@@ -3077,9 +3077,24 @@ public class WorldScreen : Screen
     /// "quest_return:<id>" pseudo-ids keeps the existing flat service-button list/click-dispatch
     /// working unchanged for both real and quest buttons.
     /// </summary>
+    /// <summary>Services Mono has a panel or action for. Anything else in the data (e.g. Lib v0.3's
+    /// "adventurers_guild") is hidden instead of showing a button that does nothing.</summary>
+    private static readonly HashSet<string> SupportedServices = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "heal", "shop_equipment", "buy_items", "sell_items", "learn_job", "change_class", "craft", "upgrade", "talk",
+    };
+
     private List<string> BuildServiceIds(WorldNpc npc)
     {
-        var ids = new List<string>(npc.Data.Services);
+        var ids = new List<string>();
+        foreach (var svc in npc.Data.Services)
+        {
+            // A general shop buys and sells (as in Wpf). Mono has separate Buy and Sell panels, so
+            // it shows both. Mono's old data copy patched this into trader_default instead.
+            if (svc.Equals("shop_general", StringComparison.OrdinalIgnoreCase)) { ids.Add("buy_items"); ids.Add("sell_items"); }
+            else if (SupportedServices.Contains(svc)) ids.Add(svc);
+        }
+        ids = ids.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         foreach (var q in QuestManager.GetAcceptableForNpc(_player, npc.Data.Id))
             ids.Add($"quest:{q.Id}");
         foreach (var q in QuestManager.GetReturnableForNpc(_player, npc.Data.Id))

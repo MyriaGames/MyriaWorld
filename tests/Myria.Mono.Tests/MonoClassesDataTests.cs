@@ -4,19 +4,16 @@ using Xunit;
 namespace Myria.Mono.Tests;
 
 /// <summary>
-/// Myria.Mono keeps its own duplicate of Data/common/classes.json rather than reading
-/// Myria.Lib.Core's copy at runtime (same duplication pattern as its locale files). When
-/// attackRange was added for ranged-class combat reach, it was initially only added to
-/// Myria.Lib.Core's canonical file — Mono's own shipped copy silently kept every class at melee
-/// range until caught by hand. This reads Mono's actual shipped file directly (not through
-/// GameDataFixture/ClassProfile.All, which load Lib.Core's copy) so a future edit to only one of
-/// the two files fails a test instead of silently shipping wrong data.
+/// Mono's real-time combat reach comes from <c>attackRange</c> in classes.json, a field only Mono
+/// uses. Mono now ships Myria.Lib.Core's classes.json directly; its old duplicate once silently
+/// kept every class at melee range. This pins the ranges in the shared file, so an edit there
+/// that drops or changes them fails a test instead of quietly changing Mono's combat.
 /// </summary>
 public class MonoClassesDataTests
 {
     private static JsonElement[] LoadMonoClasses()
     {
-        string json = File.ReadAllText(Path.Combine("MonoShippedData", "classes.json"));
+        string json = File.ReadAllText(Path.Combine("Data", "common", "classes.json"));
         using var doc = JsonDocument.Parse(json);
         return doc.RootElement.EnumerateArray().Select(e => e.Clone()).ToArray();
     }

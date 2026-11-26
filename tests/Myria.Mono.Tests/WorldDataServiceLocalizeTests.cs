@@ -23,7 +23,7 @@ public class WorldDataServiceLocalizeTests
     private static Dictionary<string, string> LoadMonoKeys(string lang)
     {
         var all = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(
-            File.ReadAllText(Path.Combine("Data", "locales", $"{lang}.json")))!;
+            File.ReadAllText(Path.Combine(WorldDataService.MonoLocaleDir, $"{lang}.json")))!;
         return all.Where(kv => kv.Key.StartsWith("mono.")).ToDictionary(kv => kv.Key, kv => kv.Value);
     }
 

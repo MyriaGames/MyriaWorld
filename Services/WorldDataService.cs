@@ -49,20 +49,36 @@ public static class WorldDataService
     /// </summary>
     public static void ReloadLocale(string lang)
     {
-        // Shared Myria.Lib localization system — Npc.ToString() (NPC display names) and other
-        // shared-lib code resolve their locale keys through this, independently of the
-        // Mono-only _locale dictionary below (which backs WorldDataService.Localize/GetItemName).
+        // Base strings (game data: items, rooms, NPCs, races, ...) are Myria.Lib.Core's own
+        // locale files, linked into Data/locales/. Mono's UI strings (mono.*) live in
+        // Data/locales/mono/ and are merged on top, the same way Wpf/Console add theirs.
+        //
+        // Shared Myria.Lib localization system: Npc.ToString() (NPC display names) and other
+        // shared-lib code resolve their keys through it. Registering is idempotent, and
+        // additions are re-applied on every Load, including language switches.
+        Myria.Lib.Core.Systems.Localization.RegisterAdditionalLocaleDirectory(MonoLocaleDir);
         Myria.Lib.Core.Systems.Localization.Load(lang);
 
-        string path = lang == "de" ? "Data/locales/de.json" : "Data/locales/en.json";
-        if (!File.Exists(path)) path = "Data/locales/en.json";
+        // Mono's own lookup (WorldDataService.Localize/GetItemName): same base + additions.
+        string file = lang == "de" ? "de.json" : "en.json";
+        var merged = ReadLocaleFile(Path.Combine("Data", "locales", file))
+                     ?? ReadLocaleFile(Path.Combine("Data", "locales", "en.json"))
+                     ?? new Dictionary<string, string>();
+        var additions = ReadLocaleFile(Path.Combine(MonoLocaleDir, file))
+                        ?? ReadLocaleFile(Path.Combine(MonoLocaleDir, "en.json"));
+        if (additions != null)
+            foreach (var kv in additions) merged[kv.Key] = kv.Value;
+        _locale = merged;
+    }
 
-        if (File.Exists(path))
-        {
-            _locale = JsonSerializer.Deserialize<Dictionary<string, string>>(
-                          File.ReadAllText(path), _jsonOpts)
-                      ?? new();
-        }
+    /// <summary>Mono's UI-string additions (mono.*), merged over Lib's base locale.</summary>
+    public static readonly string MonoLocaleDir = Path.Combine("Data", "locales", "mono");
+
+    private static Dictionary<string, string>? ReadLocaleFile(string path)
+    {
+        if (!File.Exists(path)) return null;
+        try { return JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(path), _jsonOpts); }
+        catch (JsonException) { return null; } // a broken file degrades to raw keys, not a crash
     }
 
     /// <summary>
