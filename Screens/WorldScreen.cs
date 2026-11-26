@@ -43,10 +43,25 @@ public class WorldScreen : Screen
     private Room?  _currentRoom;
     private string _roomName    = "";
 
+    // ── World simulation (Myria.World) ─────────────────────────────────────────
+    // The real-time world runs in WorldSim, the same host the Mono realm will run. This screen only
+    // sends intents (move, target, attack, skill) and draws what the sim reports. Offline there's
+    // one player, the local one.
+    private WorldSim  _sim       = null!;
+    private SimPlayer _simPlayer = null!;
+    private const int LocalPlayerId = WorldMonster.LocalPlayerId;
+    // One client-side view (model, hit flash, height) per simulated monster.
+    private readonly Dictionary<SimMonster, WorldMonster> _monsterViews = new();
+
     // ── Monster state ─────────────────────────────────────────────────────────
-    private readonly Dictionary<int, List<WorldMonster>> _faceMonsters = new();
-    private List<WorldMonster> _monsters = new();
-    private WorldMonster?      _target;
+    private List<WorldMonster> _monsters = new();   // views of the monsters on the current face
+
+    /// <summary>The player's target, as its client view. Setting it tells the sim.</summary>
+    private WorldMonster? _target
+    {
+        get => _simPlayer.Target is { } t ? ViewOf(t) : null;
+        set => _sim.SetTarget(LocalPlayerId, value?.Sim);
+    }
 
     // ── NPC state ─────────────────────────────────────────────────────────────
     private readonly Dictionary<int, List<WorldNpc>> _faceNpcs = new();
@@ -90,15 +105,10 @@ public class WorldScreen : Screen
     private bool     _questIsReturn = false;
 
     // ── Combat / skills ───────────────────────────────────────────────────────
-    private Skill?  _pendingSkill;     // skill queued while auto-moving toward target
-    private bool    _autoMoving;
-    private bool    _autoAttacking;
-    private float   _autoAttackTimer;
-    // Combat tuning lives in Myria.World's CombatRules (shared with the Mono realm).
-    private const float AutoAttackInterval = CombatRules.AutoAttackInterval;
-    private readonly Dictionary<string, float> _cooldowns = new();
+    // Auto-attack, queued skills and cooldowns live in the sim's player (_simPlayer); tuning in
+    // Myria.World's CombatRules.
+    private IReadOnlyDictionary<string, float> _cooldowns => _simPlayer.Cooldowns;  // for the skill bar
     private const float GlobalCooldown  = CombatRules.GlobalCooldown;
-    private const float AoeRadius       = CombatRules.AoeRadius;
 
     // Double-click tracking for auto-attack start
     private double        _lastClickTime;
@@ -159,10 +169,6 @@ public class WorldScreen : Screen
     private float  _questMsgTimer;
     private const float QuestMsgTime = 3.5f;
 
-    // ── Mana regeneration ─────────────────────────────────────────────────────
-    private float _manaRegenTimer;
-    private const float ManaRegenInterval = CombatRules.ManaRegenInterval;
-
     // ── Level-up banner ───────────────────────────────────────────────────────
     private string _levelUpMsg   = "";
     private float  _levelUpTimer;
@@ -171,7 +177,7 @@ public class WorldScreen : Screen
     private const float LevelUpTime       = 4f;
 
     // ── Death / respawn ───────────────────────────────────────────────────────
-    private bool  _isDead;
+    private bool  _isDead => _simPlayer.IsDead;   // decided by the sim
     private float _deathTimer;
     private const float DeathRespawnDelay = CombatRules.DeathRespawnDelay;
 
@@ -183,7 +189,6 @@ public class WorldScreen : Screen
     private float _camYaw   = 0f;
     private float _camPitch = -0.35f;
     private const float CamDist   = 7f;
-    private const float MoveSpeed = 8f;
     private const float MouseSens = 0.004f;
 
     // ── Camera matrices (set in Draw, used in HUD for NPC name projection) ────
@@ -277,11 +282,18 @@ public class WorldScreen : Screen
         System.Numerics.Vector2? savedPos = progress.PosX is { } sx && progress.PosZ is { } sz
             ? new System.Numerics.Vector2(sx, sz) : null;
         var start = SpawnLocator.ResolveStart(_navMesh, savedPos, _player.CurrentRoomId, CanEnterRoomId);
-        _pos = new Vector3(start.X, 0f, start.Y);
+
+        // The world simulation (Myria.World): offline it runs here, in-process, with the local
+        // player as its only player. The Mono realm will run the same WorldSim for everyone.
+        _sim = new WorldSim(_navMesh, _spawnLayout,
+            roomById: WorldDataService.GetRoom,
+            canEnter: WorldDataService.CanEnter,
+            isNight:  () => _dayNight.IsNight);
+        _simPlayer = _sim.AddPlayer(LocalPlayerId, _player, start);
 
         // Resolve starting face without announcing the room name
-        UpdateFace(_navMesh.FindFaceIndex(new Vector2(_pos.X, _pos.Z)), announce: false);
-        _pos.Y = TerrainHeights.GetHeight(_heights, _navMesh, _currentFace, _pos.X, _pos.Z);
+        UpdateFace(_navMesh.FindFaceIndex(start), announce: false);
+        SyncPlayerFromSim();
     }
 
     public override void OnEnter()
@@ -554,141 +566,59 @@ public class WorldScreen : Screen
                            || KeyBinding.IsDown(kb, kbb.MoveBackward) || kb.IsKeyDown(Keys.Down)
                            || KeyBinding.IsDown(kb, kbb.MoveLeft)     || kb.IsKeyDown(Keys.Left)
                            || KeyBinding.IsDown(kb, kbb.MoveRight)    || kb.IsKeyDown(Keys.Right);
-        if (hasManualInput) _autoAttacking = false;
 
-        // ── Movement ──────────────────────────────────────────────────────────
-
-        // Build camera-relative movement vectors
+        // ── Movement intent (camera-relative) ─────────────────────────────────
+        // The sim moves the player: manual movement, walking toward a queued skill (which takes
+        // priority) or toward the auto-attack target. Moving by hand cancels auto-attack there.
         Vector3 camForward = new Vector3(-MathF.Sin(_camYaw), 0f, -MathF.Cos(_camYaw));
         Vector3 camRight   = Vector3.Cross(camForward, Vector3.Up);
-
-        // Priority: pending-skill auto-move > auto-attack approach > WASD
-        if (_autoMoving && _target is { IsAlive: true } && _pendingSkill != null)
+        Vector3 move = Vector3.Zero;
+        if (hasManualInput)
         {
-            float dist = Vector3.Distance(
-                new Vector3(_pos.X, 0f, _pos.Z),
-                new Vector3(_target.Position.X, 0f, _target.Position.Z));
-
-            if (dist <= ResolveSkillRange(_pendingSkill))
-            {
-                ExecuteSkill(_pendingSkill, _target);
-                _autoMoving      = false;
-                _pendingSkill    = null;
-                _autoAttacking   = true;
-                _autoAttackTimer = AutoAttackInterval;  // brief pause after skill before first auto-hit
-            }
-            else
-            {
-                Vector3 dir = new Vector3(
-                    _target.Position.X - _pos.X, 0f,
-                    _target.Position.Z - _pos.Z);
-                dir.Normalize();
-                MoveCharacter(dir, dt);
-            }
+            if (KeyBinding.IsDown(kb, kbb.MoveForward)  || kb.IsKeyDown(Keys.Up))    move += camForward;
+            if (KeyBinding.IsDown(kb, kbb.MoveBackward) || kb.IsKeyDown(Keys.Down))  move -= camForward;
+            if (KeyBinding.IsDown(kb, kbb.MoveLeft)     || kb.IsKeyDown(Keys.Left))  move -= camRight;
+            if (KeyBinding.IsDown(kb, kbb.MoveRight)    || kb.IsKeyDown(Keys.Right)) move += camRight;
+            if (move.LengthSquared() <= 0.01f) move = Vector3.Zero;
         }
-        else
-        {
-            _autoMoving   = false;
-            _pendingSkill = null;
+        _sim.SetMoveDirection(LocalPlayerId, new System.Numerics.Vector2(move.X, move.Z));
 
-            if (hasManualInput)
-            {
-                Vector3 move = Vector3.Zero;
-                if (KeyBinding.IsDown(kb, kbb.MoveForward)  || kb.IsKeyDown(Keys.Up))    move += camForward;
-                if (KeyBinding.IsDown(kb, kbb.MoveBackward) || kb.IsKeyDown(Keys.Down))  move -= camForward;
-                if (KeyBinding.IsDown(kb, kbb.MoveLeft)     || kb.IsKeyDown(Keys.Left))  move -= camRight;
-                if (KeyBinding.IsDown(kb, kbb.MoveRight)    || kb.IsKeyDown(Keys.Right)) move += camRight;
-                if (move.LengthSquared() > 0.01f) { move.Normalize(); MoveCharacter(move, dt); }
-            }
-            else if (_autoAttacking && _target is { IsAlive: true })
-            {
-                float dist = Vector3.Distance(
-                    new Vector3(_pos.X, 0f, _pos.Z),
-                    new Vector3(_target.Position.X, 0f, _target.Position.Z));
-
-                if (dist > GetPlayerAttackRange())
-                {
-                    Vector3 dir = new Vector3(
-                        _target.Position.X - _pos.X, 0f,
-                        _target.Position.Z - _pos.Z);
-                    dir.Normalize();
-                    MoveCharacter(dir, dt);
-                }
-                else
-                {
-                    _autoAttackTimer -= dt;
-                    if (_autoAttackTimer <= 0f)
-                    {
-                        DoAutoAttack(_target);
-                        _autoAttackTimer = AutoAttackInterval;
-                    }
-                }
-            }
-        }
-
-        // ── Ray-pick after movement (needs up-to-date matrices) ───────────────
+        // ── Ray-pick: click selects a target, double-click starts auto-attack ─
         if (leftClicked)
         {
             var picked = TryPickTarget(ms.X, ms.Y);
             bool isDoubleClick = picked != null
                               && picked == _lastClickedMonster
                               && gt.TotalGameTime.TotalSeconds - _lastClickTime < 0.4;
-            if (isDoubleClick)
-            {
-                _autoAttacking   = true;
-                _autoAttackTimer = 0f;   // fire on very next frame
-            }
-            else if (picked == null)
-            {
-                _autoAttacking = false;
-            }
+            if (isDoubleClick)       _sim.StartAutoAttack(LocalPlayerId);   // first swing right away
+            else if (picked == null) _sim.StopAutoAttack(LocalPlayerId);
             _lastClickedMonster = picked;
             _lastClickTime      = gt.TotalGameTime.TotalSeconds;
         }
 
-        // ── Monster AI + status ticks ─────────────────────────────────────────
+        // ── Advance the world ─────────────────────────────────────────────────
+        // Only here, so the world still pauses while a menu, dialog or the inventory is open, or
+        // the player is dead (those branches return above), exactly as before.
+        var posBefore = _simPlayer.Position;
+        _sim.Tick(dt);
+        ApplySimEvents();
+        SyncPlayerFromSim();
+        if (_simPlayer.Position != posBefore && _footstepTimer <= 0f)
+        {
+            float pitch = _currentTerrain is "dungeon" or "cave" ? -0.3f : 0f;
+            AudioService.Play(Sfx.Footstep, 0.55f, pitch);
+            _footstepTimer = FootstepInterval;
+        }
+
+        // Client-side monster views: keep them on the terrain, fade hit flashes.
         foreach (var m in _monsters)
         {
-            m.Update(dt, _pos, _navMesh, rawDmg =>
-            {
-                int dmg = CombatRules.MonsterHitDamage(rawDmg, _player);
-                _player.TakeDamage(dmg);
-                AddFloatText(LF("mono.world.dmg_hp", dmg), new Color(200, 80, 60));
-                if (_player.CurrentHealth <= 0) TriggerDeath();
-            });
-
             if (m.IsAlive)
                 m.Position = new Vector3(m.Position.X,
                     TerrainHeights.GetHeight(_heights, _navMesh, m.SpawnFace, m.Position.X, m.Position.Z),
                     m.Position.Z);
-
-            // Flash timer
             if (m.HitFlashTimer > 0f) m.HitFlashTimer = Math.Max(0f, m.HitFlashTimer - dt);
-
-            // Stun timer
-            if (m.StunTimer > 0f)     m.StunTimer     = Math.Max(0f, m.StunTimer - dt);
-
-            // Poison DoT
-            if (m.PoisonTimer > 0f && m.IsAlive)
-            {
-                m.PoisonTimer -= dt;
-                m.PoisonTick  -= dt;
-                if (m.PoisonTick <= 0f)
-                {
-                    m.PoisonTick = 1f;
-                    m.Data.TakeDamage(m.PoisonDamage);
-                    ShowInfo(LF("mono.world.poison_tick", m.PoisonDamage), new Color(80, 200, 80));
-                    if (!m.IsAlive)
-                    {
-                        // XP is granted inside OnMonsterKilled — granting it here too paid poison kills twice.
-                        OnMonsterKilled(m);
-                        if (m == _target) { _target = null; _autoAttacking = false; }
-                    }
-                }
-            }
         }
-        // Clear target only once it is fully gone (not just respawning)
-        if (_target is { IsAlive: false, IsRespawning: false }) { _target = null; _autoAttacking = false; }
 
         // UI1: viewport resize
         var vp = ScreenManager.Instance.GraphicsDevice.Viewport;
@@ -699,12 +629,7 @@ public class WorldScreen : Screen
             ComputeSkillBarBounds();
         }
 
-        // ── Cooldowns & timers ────────────────────────────────────────────────
-        foreach (var key in _cooldowns.Keys.ToList())
-        {
-            _cooldowns[key] -= dt;
-            if (_cooldowns[key] <= 0f) _cooldowns.Remove(key);
-        }
+        // ── Timers ────────────────────────────────────────────────────────────
         if (_roomNameTimer         > 0f) _roomNameTimer         -= dt;
         if (_infoMsgTimer          > 0f) _infoMsgTimer          -= dt;
         if (_levelUpTimer          > 0f) _levelUpTimer          -= dt;
@@ -760,21 +685,7 @@ public class WorldScreen : Screen
             if (_floatTexts[i].Timer <= 0f) _floatTexts.RemoveAt(i);
         }
 
-        // GM4: mana regeneration (out of combat)
-        if (!_isDead && _target == null)
-        {
-            _manaRegenTimer += dt;
-            if (_manaRegenTimer >= ManaRegenInterval)
-            {
-                _manaRegenTimer -= ManaRegenInterval;
-                int regen = CombatRules.ManaRegenAmount(_player);
-                _player.CurrentMana = Math.Min(_player.MaxMana, _player.CurrentMana + regen);
-            }
-        }
-        else
-        {
-            _manaRegenTimer = 0f;
-        }
+        // GM4: mana regeneration happens in the sim (WorldSim.Tick).
 
         _prevKb = kb;
     }
@@ -805,34 +716,81 @@ public class WorldScreen : Screen
         Vector3.Distance(new Vector3(_pos.X, 0f, _pos.Z), new Vector3(n.Position.X, 0f, n.Position.Z))
             < WorldNpc.InteractRange);
 
-    private void MoveCharacter(Vector3 dir, float dt)
+    // ── Sim bridge ────────────────────────────────────────────────────────────
+
+    /// <summary>The client view of a simulated monster, created on first sight with the terrain
+    /// height at its position.</summary>
+    private WorldMonster ViewOf(SimMonster sim)
     {
-        Vector3 candidate    = _pos + dir * MoveSpeed * dt;
-        int     candidateFace = _navMesh.FindFaceIndex(new Vector2(candidate.X, candidate.Z));
-        if (candidateFace < 0) return;
+        if (_monsterViews.TryGetValue(sim, out var view)) return view;
+        float h = TerrainHeights.GetHeight(_heights, _navMesh, sim.SpawnFace, sim.Position.X, sim.Position.Y);
+        view = new WorldMonster(sim, h);
+        _monsterViews[sim] = view;
+        return view;
+    }
 
-        // Room-access check when crossing faces
-        if (candidateFace != _currentFace)
+    /// <summary>Copies the sim's player position and facing into the client's view (plus height).</summary>
+    private void SyncPlayerFromSim()
+    {
+        var p = _simPlayer.Position;
+        int face = _currentFace >= 0 ? _currentFace : _navMesh.FindFaceIndex(p);
+        _pos = new Vector3(p.X, TerrainHeights.GetHeight(_heights, _navMesh, face, p.X, p.Y), p.Y);
+        _yaw = _simPlayer.Yaw;
+    }
+
+    /// <summary>Turns what the sim reported into the screen's feedback (text, sound, effects).</summary>
+    private void ApplySimEvents()
+    {
+        foreach (var e in _sim.DrainEvents())
         {
-            var face = _navMesh.Faces[candidateFace];
-            var room = face.RoomId.HasValue ? WorldDataService.GetRoom(face.RoomId.Value) : null;
-            if (room != null && !WorldDataService.CanEnter(_player, room))
+            switch (e)
             {
-                AddFloatText(WorldDataService.DeniedReason(_player, room), new Color(200, 80, 80));
-                return;
+                case MonsterDamagedEvent d when d.Source == DamageSource.AutoAttack:
+                    AddFloatText($"-{d.Damage}", new Color(220, 120, 80));
+                    break;
+                case MonsterDamagedEvent d when d.Source == DamageSource.Skill:
+                    AddFloatText($"-{d.Damage}", new Color(220, 80, 80));
+                    break;
+                case MonsterDamagedEvent d when d.Source == DamageSource.AreaSkill:
+                    ViewOf(d.Monster).HitFlashTimer = 0.22f;
+                    break;
+                case MonsterDamagedEvent d when d.Source == DamageSource.Poison:
+                    ShowInfo(LF("mono.world.poison_tick", d.Damage), new Color(80, 200, 80));
+                    break;
+                case MissedEvent:
+                    ShowInfo(L("mono.world.miss"), new Color(180, 180, 180));
+                    break;
+                case StatusAppliedEvent s when s.Effect == StatusEffect.Poisoned:
+                    ShowInfo(L("mono.world.poisoned"), new Color(60, 200, 60));
+                    break;
+                case StatusAppliedEvent s when s.Effect == StatusEffect.Stunned:
+                    ShowInfo(L("mono.world.stunned"), new Color(140, 140, 220));
+                    break;
+                case AreaHitEvent a:
+                    AddFloatText(LF("mono.world.aoe_hit", a.TotalDamage, a.Hits), new Color(220, 160, 60));
+                    break;
+                case HealedEvent h:
+                    AddFloatText(LF("mono.world.heal_hp", h.Amount), new Color(80, 200, 80));
+                    break;
+                case SkillCastEvent:
+                    AudioService.Play(Sfx.SkillCast, 0.55f);
+                    break;
+                case MonsterKilledEvent k:
+                    PresentKill(ViewOf(k.Monster), k.Reward);
+                    break;
+                case PlayerHitEvent hit:
+                    AddFloatText(LF("mono.world.dmg_hp", hit.Damage), new Color(200, 80, 60));
+                    break;
+                case PlayerDiedEvent:
+                    OnPlayerDied();
+                    break;
+                case MoveDeniedEvent denied:
+                    AddFloatText(WorldDataService.DeniedReason(_player, denied.Room), new Color(200, 80, 80));
+                    break;
+                case FaceChangedEvent f:
+                    UpdateFace(f.ToFace, announce: true);
+                    break;
             }
-            UpdateFace(candidateFace, announce: true);
-        }
-
-        _pos   = candidate;
-        _pos.Y = TerrainHeights.GetHeight(_heights, _navMesh, _currentFace, _pos.X, _pos.Z);
-        _yaw   = MathF.Atan2(dir.X, dir.Z);
-
-        if (_footstepTimer <= 0f)
-        {
-            float pitch = _currentTerrain is "dungeon" or "cave" ? -0.3f : 0f;
-            AudioService.Play(Sfx.Footstep, 0.55f, pitch);
-            _footstepTimer = FootstepInterval;
         }
     }
 
@@ -903,33 +861,10 @@ public class WorldScreen : Screen
             _target = null;
     }
 
+    /// <summary>Views of the monsters on a face. The sim decides which monsters exist (spawning them
+    /// on first visit; open plains only at night).</summary>
     private List<WorldMonster> GetOrSpawnMonsters(int faceIndex)
-    {
-        if (faceIndex < 0) return new();
-        if (_faceMonsters.TryGetValue(faceIndex, out var existing)) return existing;
-
-        var face = _navMesh.Faces[faceIndex];
-
-        // Open plains are safe during the day; monsters only appear at night
-        if (face.Terrain is "grass" or "dirt" && !_dayNight.IsNight)
-            return new();  // not cached — re-checked each time the player enters
-        if (face.RoomId.HasValue && WorldDataService.GetRoom(face.RoomId.Value) is { HasMonsters: true } room)
-        {
-            // Which monsters and where is decided in Myria.World; the client adds height and a model.
-            var spawned = MonsterSpawner.Spawn(_navMesh, faceIndex, room, _spawnLayout.GetZones(faceIndex))
-                .Select(s => new WorldMonster(s.Template,
-                    new Vector3(s.Position.X,
-                                TerrainHeights.GetHeight(_heights, _navMesh, faceIndex, s.Position.X, s.Position.Y),
-                                s.Position.Y),
-                    s.FaceIndex))
-                .ToList();
-            _faceMonsters[faceIndex] = spawned;
-            return spawned;
-        }
-
-        _faceMonsters[faceIndex] = new();
-        return _faceMonsters[faceIndex];
-    }
+        => _sim.MonstersOnFace(faceIndex).Select(ViewOf).ToList();
 
     private List<WorldNpc> GetOrSpawnNpcs(int faceIndex)
     {
@@ -1072,124 +1007,23 @@ public class WorldScreen : Screen
 
     // ── Skills ────────────────────────────────────────────────────────────────
 
-    /// <summary>The player's basic-attack reach (class attack range); see CombatRules.AttackRange.</summary>
-    private float GetPlayerAttackRange() => CombatRules.AttackRange(_player);
-
-    /// <summary>A skill's reach: its own Range if set, else the class reach; see CombatRules.SkillRange.</summary>
-    private float ResolveSkillRange(Skill skill) => CombatRules.SkillRange(skill, _player);
-
+    /// <summary>Asks the sim to use a skill: it casts now, or queues it and walks into range.
+    /// Feedback for refusals is shown here; hits, kills and heals arrive as sim events.</summary>
     private void TryActivateSkill(Skill skill)
     {
-        if (_cooldowns.ContainsKey(skill.Id))
+        switch (_sim.UseSkill(LocalPlayerId, skill))
         {
-            AddFloatText(L("mono.world.not_ready"), Theme.ForegroundDim); return;
-        }
-        if (_player.CurrentMana < skill.ManaCost)
-        {
-            AddFloatText(L("mono.world.not_enough_mana"), new Color(60, 120, 210)); return;
-        }
-
-        switch (skill.Target)
-        {
-            case SkillTarget.SingleEnemy:
-                if (_target == null || !_target.IsAlive)
-                {
-                    AddFloatText(L("mono.world.no_target"), new Color(200, 100, 60)); return;
-                }
-                float dist = Vector3.Distance(
-                    new Vector3(_pos.X, 0f, _pos.Z),
-                    new Vector3(_target.Position.X, 0f, _target.Position.Z));
-                if (dist > ResolveSkillRange(skill))
-                {
-                    // Queue skill and start auto-moving
-                    _pendingSkill = skill;
-                    _autoMoving   = true;
-                    return;
-                }
-                ExecuteSkill(skill, _target);
-                break;
-
-            case SkillTarget.AllEnemies:
-                ExecuteSkill(skill, null);
-                break;
-
-            case SkillTarget.Self:
-            case SkillTarget.SingleAlly:
-                ExecuteSkill(skill, null);
-                break;
+            case SkillUse.NotReady:      AddFloatText(L("mono.world.not_ready"), Theme.ForegroundDim);          break;
+            case SkillUse.NotEnoughMana: AddFloatText(L("mono.world.not_enough_mana"), new Color(60, 120, 210)); break;
+            case SkillUse.NoTarget:      AddFloatText(L("mono.world.no_target"), new Color(200, 100, 60));       break;
         }
     }
 
-    private void ExecuteSkill(Skill skill, WorldMonster? singleTarget)
+    // GM1/GM3/GM6: presents a kill. The sim already paid the rewards (Myria.World's KillRewards):
+    // XP, quest kill progress and loot. Items that didn't fit a full inventory lie at the kill
+    // site, picked up later with Interact.
+    private void PresentKill(WorldMonster m, KillReward reward)
     {
-        _player.CurrentMana = Math.Max(0, _player.CurrentMana - skill.ManaCost);
-        _cooldowns[skill.Id] = GlobalCooldown;
-        AudioService.Play(Sfx.SkillCast, 0.55f);
-
-        switch (skill.Target)
-        {
-            case SkillTarget.SingleEnemy when singleTarget is { IsAlive: true }:
-            {
-                if (RollMiss(singleTarget)) { ShowInfo(L("mono.world.miss"), new Color(180, 180, 180)); break; }
-                int dmg = CalcDamage(skill, singleTarget);
-                singleTarget.Data.TakeDamage(dmg);
-                AddFloatText($"-{dmg}", new Color(220, 80, 80));
-                TryApplyStatus(skill, singleTarget);
-                if (!singleTarget.IsAlive)
-                {
-                    OnMonsterKilled(singleTarget);
-                    _target = null;
-                }
-                break;
-            }
-
-            case SkillTarget.AllEnemies:
-            {
-                int hits  = 0;
-                int total = 0;
-                foreach (var m in _monsters.Where(m => m.IsAlive))
-                {
-                    float d = Vector3.Distance(
-                        new Vector3(_pos.X, 0f, _pos.Z),
-                        new Vector3(m.Position.X, 0f, m.Position.Z));
-                    if (d > AoeRadius) continue;
-                    if (RollMiss(m)) continue;
-                    int dmg = CalcDamage(skill, m);
-                    m.Data.TakeDamage(dmg);
-                    m.HitFlashTimer = 0.22f;
-                    TryApplyStatus(skill, m);
-                    total += dmg; hits++;
-                    if (!m.IsAlive)
-                    {
-                        OnMonsterKilled(m);
-                        if (m == _target) _target = null;
-                    }
-                }
-                if (hits > 0) AddFloatText(LF("mono.world.aoe_hit", total, hits), new Color(220, 160, 60));
-                break;
-            }
-
-            case SkillTarget.Self:
-            case SkillTarget.SingleAlly:
-                if (skill.IsHealing)
-                {
-                    int heal = CombatRules.HealAmount(_player, skill);
-                    _player.CurrentHealth = Math.Min(_player.MaxHealth, _player.CurrentHealth + heal);
-                    AddFloatText(LF("mono.world.heal_hp", heal), new Color(80, 200, 80));
-                }
-                AudioService.Play(Sfx.SkillCast, 0.6f);
-                break;
-        }
-    }
-
-    // GM1/GM3/GM6: centralised kill handler
-    private void OnMonsterKilled(WorldMonster m)
-    {
-        // XP, quest kill progress and loot are decided in Myria.World (KillRewards); this only
-        // presents them. Items that don't fit a full inventory come back as Dropped and lie at
-        // the kill site, picked up later with Interact.
-        var reward = KillRewards.Grant(_player, m.Data, _currentRoom?.Id);
-
         AddFloatText(LF("mono.world.defeated", reward.Xp), Theme.GoldSoft);
         foreach (var quest in reward.QuestsCompleted)
             AddFloatText(LF("mono.world.quest_complete", WorldDataService.Localize(quest.Name)), Theme.GoldSoft);
@@ -1206,21 +1040,6 @@ public class WorldScreen : Screen
             .GroupBy(i => i.Name)
             .Select(g => g.Sum(x => x.StackSize) > 1
                 ? $"+{g.Sum(x => x.StackSize)} {g.Key}" : $"+{g.Key}"));
-    }
-
-    private void DoAutoAttack(WorldMonster target)
-    {
-        if (RollMiss(target)) { ShowInfo(L("mono.world.miss"), new Color(180, 180, 180)); return; }
-
-        var (dmg, _) = CombatRules.AutoAttackDamage(_player, target.Data, Random.Shared);
-        target.Data.TakeDamage(dmg);
-        AddFloatText($"-{dmg}", new Color(220, 120, 80));
-        if (!target.IsAlive)
-        {
-            OnMonsterKilled(target);
-            _target        = null;
-            _autoAttacking = false;
-        }
     }
 
     private void TryPickupNearbyLoot()
@@ -1265,35 +1084,14 @@ public class WorldScreen : Screen
         new Vector3(_pos.X, 0f, _pos.Z),
         new Vector3(d.Position.X, 0f, d.Position.Z)) <= PickupRange);
 
-    // Damage, misses and status effects follow Myria.World's CombatRules (shared with the realm).
-    private int CalcDamage(Skill skill, WorldMonster target) => CombatRules.SkillDamage(_player, skill, target.Data);
-
-    /// <summary>Returns true if the attack should miss.</summary>
-    private bool RollMiss(WorldMonster target) => CombatRules.RollMiss(_player, target.Data, Random.Shared);
-
-    /// <summary>Applies poison or stun based on skill type and a random roll.</summary>
-    private void TryApplyStatus(Skill skill, WorldMonster target)
-    {
-        switch (CombatRules.TryApplyStatus(_player, skill, target.Sim, Random.Shared))
-        {
-            case StatusEffect.Poisoned: ShowInfo(L("mono.world.poisoned"), new Color(60, 200, 60));   break;
-            case StatusEffect.Stunned:  ShowInfo(L("mono.world.stunned"),  new Color(140, 140, 220)); break;
-        }
-    }
-
     // ── Death / respawn ───────────────────────────────────────────────────────
 
-    private void TriggerDeath()
+    /// <summary>The sim reported the player's death (it already cleared combat state and applied
+    /// the death XP penalty, GM5). Only the screen's side remains.</summary>
+    private void OnPlayerDied()
     {
-        _isDead        = true;
-        _deathTimer    = DeathRespawnDelay;
-        _autoAttacking = false;
-        _autoMoving    = false;
-        _pendingSkill  = null;
-        _target        = null;
-        _cooldowns.Clear();
+        _deathTimer = DeathRespawnDelay;
         _floatTexts.Clear();
-        _player.ApplyDeathXpPenalty();  // GM5
     }
 
     private WorldWaypoint? NearbyWaypoint()
@@ -1307,15 +1105,13 @@ public class WorldScreen : Screen
     {
         foreach (var o in SpawnLocator.WaypointOffsets)
         {
-            var target = new Vector2(wp.Position.X + o.X, wp.Position.Z + o.Y);
+            var target = new System.Numerics.Vector2(wp.Position.X + o.X, wp.Position.Z + o.Y);
             int face = _navMesh.FindFaceIndex(target);
             if (face < 0) continue;
 
-            _pos = new Vector3(target.X, 0f, target.Y);
+            _sim.Teleport(LocalPlayerId, target);   // also drops target and auto-attack
             UpdateFace(face, announce: true);
-            _pos.Y = TerrainHeights.GetHeight(_heights, _navMesh, _currentFace, _pos.X, _pos.Z);
-
-            _target = null; _autoAttacking = false; _autoMoving = false; _pendingSkill = null;
+            SyncPlayerFromSim();
             AddFloatText(LF("mono.world.travelled", wp.Name), new Color(100, 180, 255));
             return;
         }
@@ -1323,26 +1119,16 @@ public class WorldScreen : Screen
 
     private void Respawn()
     {
-        _isDead = false;
-        _player.CurrentHealth = _player.MaxHealth;
-        _player.CurrentMana   = _player.MaxMana;
-
         // Nearest discovered waypoint to where the player fell, else the origin.
         var knownWaypoints = _waypoints
             .Where(w => _discoveredWpRooms.Contains(w.RoomId))
             .Select(w => new System.Numerics.Vector2(w.Position.X, w.Position.Z));
         var spot = SpawnLocator.ResolveRespawn(_navMesh, new System.Numerics.Vector2(_pos.X, _pos.Z), knownWaypoints, CanEnterRoomId);
-        _pos = new Vector3(spot.X, 0f, spot.Y);
-        _yaw = 0f;
 
-        int startFace = _navMesh.FindFaceIndex(spot);
-        UpdateFace(startFace, announce: false);
-        _pos.Y = TerrainHeights.GetHeight(_heights, _navMesh, _currentFace, _pos.X, _pos.Z);
-
-        // Deaggro all known monsters so they don't instantly re-engage
-        foreach (var (_, list) in _faceMonsters)
-            foreach (var m in list)
-                m.Sim.Deaggro();
+        // Full HP/MP, placed at the spot; every monster stops chasing so nobody re-engages instantly.
+        _sim.Respawn(LocalPlayerId, spot);
+        UpdateFace(_navMesh.FindFaceIndex(spot), announce: false);
+        SyncPlayerFromSim();
     }
 
     // ── Draw ──────────────────────────────────────────────────────────────────

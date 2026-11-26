@@ -38,6 +38,7 @@
     <Using Include="Myria.World.Spawning" />
     <Using Include="Myria.World.Monsters" />
     <Using Include="Myria.World.Combat" />
+    <Using Include="Myria.World.Simulation" />
   </ItemGroup>
   <ItemGroup>
     <!-- ServerApiService.UseHandlerForTests: lets tests swap the HTTP transport. -->

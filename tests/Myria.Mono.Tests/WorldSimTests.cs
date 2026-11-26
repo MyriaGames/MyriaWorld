@@ -1,0 +1,264 @@
+using System.Numerics;
+using Myria.Lib.Core.Entities;
+using Myria.Lib.Core.Entities.Characters;
+using Myria.Lib.Core.Entities.Maps;
+using Myria.Lib.Core.Entities.Monsters;
+using Myria.Lib.Core.Entities.Skills;
+using Myria.Lib.Core.Systems.Enums;
+using Myria.World.Monsters;
+using Myria.World.Navigation;
+using Myria.World.Simulation;
+using Myria.World.Spawning;
+using Xunit;
+
+namespace Myria.Mono.Tests;
+
+/// <summary>
+/// The world simulation host (P0, option A). Offline Mono runs it in-process; the Mono realm will
+/// run it for everyone, so this includes the case option A exists for: two players, one monster.
+/// </summary>
+[Collection("GameData")]
+public class WorldSimTests
+{
+    // Face 0: x 0..100 (room 1, monsters, "forest"). Face 1: x 100..200 (room 2, no monsters).
+    // Face 2: x 200..300 (room 3, "grass" plains with monsters: night only).
+    private static readonly NavMesh Mesh = new(
+        [new(0, 0), new(100, 0), new(200, 0), new(300, 0), new(0, 100), new(100, 100), new(200, 100), new(300, 100)],
+        [
+            new NavFace { VertexIndices = [0, 1, 5, 4], RoomId = 1, Terrain = "forest" },
+            new NavFace { VertexIndices = [1, 2, 6, 5], RoomId = 2, Terrain = "forest" },
+            new NavFace { VertexIndices = [2, 3, 7, 6], RoomId = 3, Terrain = "grass" },
+        ]);
+
+    private static Monster Goblin() => new(5, "Goblin", new Stats { Strength = 6 }, "", 7) { RespawnSeconds = 60f };
+
+    private static readonly Room MonsterRoom = new("Woods", "") { HasMonsters = true, Monsters = [Goblin()] };
+    private static readonly Room SafeRoom    = new("Town", "");
+    private static readonly Room PlainsRoom  = new("Plains", "") { HasMonsters = true, Monsters = [Goblin()] };
+
+    private bool _night;
+    private bool _room2Open = true;
+
+    private WorldSim NewSim() => new(Mesh, SpawnZoneLayout.Build(Mesh, id => id is 1 or 3),
+        roomById: id => id switch { 1 => MonsterRoom, 2 => SafeRoom, 3 => PlainsRoom, _ => null },
+        canEnter: (_, room) => room != SafeRoom || _room2Open,
+        isNight:  () => _night,
+        rng:      new Random(1));
+
+    private static Character Knight(string name = "SimTest")
+    {
+        var c = new Character(name, new Stats { Strength = 30, Endurance = 10 }) { Class = CharacterClass.Knight };
+        c.CurrentHealth = c.MaxHealth;
+        c.CurrentMana   = c.MaxMana;
+        return c;
+    }
+
+    /// <summary>Stands the player right next to a monster (in melee range).</summary>
+    private static void PlaceNextTo(WorldSim sim, int playerId, SimMonster m)
+        => sim.Teleport(playerId, m.Position + new Vector2(1f, 0f));
+
+    private static List<SimEvent> TickFor(WorldSim sim, float seconds, float step = 0.1f)
+    {
+        var events = new List<SimEvent>();
+        for (float t = 0; t < seconds; t += step) { sim.Tick(step); events.AddRange(sim.DrainEvents()); }
+        return events;
+    }
+
+    // ── Movement ──────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void Moves_AtMoveSpeed_AndReportsCrossingIntoAnotherFace()
+    {
+        var sim = NewSim();
+        var p = sim.AddPlayer(1, Knight(), new Vector2(99, 50));
+        sim.SetMoveDirection(1, new Vector2(1, 0));
+
+        sim.Tick(0.5f);
+
+        Assert.Equal(99 + SimPlayer.MoveSpeed * 0.5f, p.Position.X, 3);
+        Assert.Equal(1, p.Face);
+        Assert.Contains(sim.DrainEvents(), e => e is FaceChangedEvent { FromFace: 0, ToFace: 1 });
+    }
+
+    [Fact]
+    public void Movement_IntoARoomTheCharacterCantEnter_IsRefused()
+    {
+        _room2Open = false;
+        var sim = NewSim();
+        var p = sim.AddPlayer(1, Knight(), new Vector2(99, 50));
+        sim.SetMoveDirection(1, new Vector2(1, 0));
+
+        sim.Tick(0.5f);
+
+        Assert.Equal(99, p.Position.X, 3);
+        Assert.Equal(0, p.Face);
+        Assert.Contains(sim.DrainEvents(), e => e is MoveDeniedEvent d && d.Room == SafeRoom);
+    }
+
+    // ── Spawning ──────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void MonstersSpawnOnce_PerFace_AndPlainsOnlyAtNight()
+    {
+        var sim = NewSim();
+        var first = sim.MonstersOnFace(0);
+        Assert.NotEmpty(first);
+        Assert.Same(first, sim.MonstersOnFace(0));
+        Assert.Empty(sim.MonstersOnFace(1));        // room without monsters
+
+        Assert.Empty(sim.MonstersOnFace(2));        // plains by day...
+        _night = true;
+        Assert.NotEmpty(sim.MonstersOnFace(2));     // ...but not by night (day wasn't cached)
+    }
+
+    // ── Combat ────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void AutoAttack_KillsTheTarget_PaysTheKiller_AndClearsTheTarget()
+    {
+        var sim = NewSim();
+        var c = Knight();
+        var p = sim.AddPlayer(1, c, new Vector2(10, 10));
+        var m = sim.MonstersOnFace(0)[0];
+        m.Data.CurrentHealth = 1;
+        PlaceNextTo(sim, 1, m);
+
+        sim.SetTarget(1, m);
+        sim.StartAutoAttack(1);
+        var events = TickFor(sim, 5f);
+
+        var kill = Assert.Single(events.OfType<MonsterKilledEvent>());
+        Assert.Equal(1, kill.PlayerId);
+        Assert.Same(m, kill.Monster);
+        Assert.Equal(7, kill.Reward.Xp);
+        Assert.Null(p.Target);
+        Assert.False(p.AutoAttacking);
+    }
+
+    [Fact]
+    public void Skill_Refusals_AndQueueingUntilInRange()
+    {
+        var sim = NewSim();
+        var c = Knight();
+        var p = sim.AddPlayer(1, c, new Vector2(10, 10));
+        var skill = new Skill { Id = "strike", Target = SkillTarget.SingleEnemy, ManaCost = 1, ScalingFactor = 1f, Type = SkillType.Physical };
+
+        Assert.Equal(SkillUse.NoTarget, sim.UseSkill(1, skill));
+
+        var m = sim.MonstersOnFace(0)[0];
+        // Out of reach but on the same face (the face is 100 wide; clearings sit inside it).
+        var away = m.Position.X > 50 ? new Vector2(-25f, 0f) : new Vector2(25f, 0f);
+        sim.Teleport(1, m.Position + away);
+        sim.SetTarget(1, m);
+
+        Assert.Equal(SkillUse.Queued, sim.UseSkill(1, skill));
+        Assert.True(p.AutoMoving);
+
+        var events = TickFor(sim, 6f);
+        Assert.Contains(events, e => e is SkillCastEvent);   // walked into range and cast
+        Assert.False(p.AutoMoving);
+
+        c.CurrentMana = 0;                                   // set right before: regen would refill it
+        Assert.Equal(SkillUse.NotEnoughMana, sim.UseSkill(1, skill));
+    }
+
+    [Fact]
+    public void ManaRegenerates_OnlyWithoutATarget()
+    {
+        var sim = NewSim();
+        var c = Knight();
+        sim.AddPlayer(1, c, new Vector2(150, 50)); // safe room, no monsters around
+        c.CurrentMana = 0;
+
+        TickFor(sim, 3.05f, 0.05f);
+        Assert.True(c.CurrentMana > 0);
+
+        var mana = c.CurrentMana;
+        sim.SetTarget(1, sim.MonstersOnFace(0)[0]);
+        TickFor(sim, 6f, 0.05f);
+        Assert.Equal(mana, c.CurrentMana);
+    }
+
+    // ── Death ─────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void Dying_HappensOnce_EvenIfSeveralMonstersHitTheSameTick()
+    {
+        var sim = NewSim();
+        var c = Knight();
+        sim.AddPlayer(1, c, new Vector2(10, 10));
+        var monsters = sim.MonstersOnFace(0);
+        Assert.True(monsters.Count >= 2);
+        // Everyone on top of the player, ready to swing.
+        foreach (var mon in monsters) mon.Position = new Vector2(10, 10);
+        sim.Teleport(1, new Vector2(10.5f, 10));
+        c.CurrentHealth = 1;
+        long xpBefore = c.Experience = 1000;
+
+        var events = TickFor(sim, 4f);
+
+        Assert.Single(events.OfType<PlayerDiedEvent>());
+        Assert.True(sim.GetPlayer(1)!.IsDead);
+        long expectedPenalty = Math.Min((long)(c.ExpForNextLvl * 0.01f), xpBefore);
+        Assert.Equal(xpBefore - expectedPenalty, c.Experience);
+    }
+
+    [Fact]
+    public void Respawn_RestoresHpAndMana_AndEveryMonsterStopsChasing()
+    {
+        var sim = NewSim();
+        var c = Knight();
+        var p = sim.AddPlayer(1, c, new Vector2(10, 10));
+        var m = sim.MonstersOnFace(0)[0];
+        PlaceNextTo(sim, 1, m);
+        TickFor(sim, 0.3f);
+        Assert.Equal(MonsterAiState.Aggroed, m.State);
+
+        c.CurrentHealth = 1; c.CurrentMana = 0;
+        sim.Respawn(1, new Vector2(150, 50));
+
+        Assert.False(p.IsDead);
+        Assert.Equal(c.MaxHealth, c.CurrentHealth);
+        Assert.Equal(c.MaxMana, c.CurrentMana);
+        Assert.Equal(1, p.Face);
+        Assert.Equal(MonsterAiState.Idle, m.State);
+    }
+
+    // ── Several players (why option A) ────────────────────────────────────────
+
+    [Fact]
+    public void TwoPlayers_SeeTheSameMonsters_AndTheKillGoesToWhoeverLandsIt()
+    {
+        var sim = NewSim();
+        var a = sim.AddPlayer(1, Knight("A"), new Vector2(10, 10));
+        var b = sim.AddPlayer(2, Knight("B"), new Vector2(12, 10));
+        var m = sim.MonstersOnFace(a.Face)[0];
+        Assert.Same(m, sim.MonstersOnFace(b.Face)[0]);   // one shared monster, not a copy each
+
+        PlaceNextTo(sim, 1, m);
+        sim.Teleport(2, m.Position + new Vector2(-1f, 0f));
+        sim.SetTarget(1, m); sim.SetTarget(2, m);
+        m.Data.CurrentHealth = m.Data.MaxHealth;
+
+        sim.StartAutoAttack(1);
+        sim.StartAutoAttack(2);
+        var events = TickFor(sim, 30f);
+
+        var damagers = events.OfType<MonsterDamagedEvent>().Where(e => e.Monster == m).Select(e => e.PlayerId).Distinct();
+        Assert.Equal([1, 2], damagers.OrderBy(x => x));            // both hit the same monster
+        var kill = Assert.Single(events.OfType<MonsterKilledEvent>(), e => e.Monster == m);
+        Assert.Contains(kill.PlayerId, new[] { 1, 2 });
+        Assert.Null(a.Target); Assert.Null(b.Target);              // both drop the dead monster
+    }
+
+    [Fact]
+    public void Monster_ChasesTheNearerOfTwoPlayers()
+    {
+        var sim = NewSim();
+        var m = sim.MonstersOnFace(0)[0];
+        sim.AddPlayer(1, Knight("Far"),  m.Position + new Vector2(8f, 0f));
+        sim.AddPlayer(2, Knight("Near"), m.Position + new Vector2(0f, 3f));
+        sim.Tick(0.1f);
+        Assert.Equal(2, m.TargetId);
+    }
+}

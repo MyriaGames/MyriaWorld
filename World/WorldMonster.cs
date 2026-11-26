@@ -54,31 +54,19 @@ public sealed class WorldMonster
     public VertexPositionColorTexture[] MeshVerts { get; }
     public int[]                        MeshIdx   { get; }
 
-    public WorldMonster(Monster template, Vector3 position, int spawnFace)
+    /// <summary>A view of a monster the world simulation (WorldSim) owns and advances.</summary>
+    public WorldMonster(SimMonster sim, float height)
     {
-        Sim          = new SimMonster(template, new System.Numerics.Vector2(position.X, position.Z), spawnFace);
-        _height      = position.Y;
-        _spawnHeight = position.Y;
-        (MeshVerts, MeshIdx) = BuildMesh(template.Type);
+        Sim          = sim;
+        _height      = height;
+        _spawnHeight = height;
+        (MeshVerts, MeshIdx) = BuildMesh(sim.Data.Type);
     }
 
-    /// <summary>Offline: the local player is the only possible target (id 0).</summary>
+    /// <summary>Offline, the local player's id in the world simulation.</summary>
     public const int LocalPlayerId = 0;
 
-    /// <summary>
-    /// Advances the monster one frame against the local player.
-    /// <paramref name="dealDamage"/> is called with the raw hit amount when it lands a melee attack.
-    /// </summary>
-    public void Update(float dt, Vector3 playerPos, NavMesh navMesh, Action<int> dealDamage)
-    {
-        var target = new AiTarget(LocalPlayerId, new System.Numerics.Vector2(playerPos.X, playerPos.Z));
-        bool respawned = Sim.Update(dt, [target], navMesh, (_, dmg) => dealDamage(dmg));
-        if (respawned)
-        {
-            _height       = _spawnHeight;
-            HitFlashTimer = 0f;
-        }
-    }
+    // No Update here: WorldSim advances the monster (Sim); this view only draws it.
 
     // ── Mesh building ─────────────────────────────────────────────────────────
 

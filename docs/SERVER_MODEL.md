@@ -177,6 +177,20 @@ Mono client ◄── SignalR ──► Mono realm server (new)
 
 P0 is client-side work that's useful even if server work starts later: it's the prerequisite for everything else, and it keeps offline play working.
 
+**P0 status (2026-11-26): done in code, not yet play-tested.** `Myria.World` (inside the Myria.Mono repo, `Myria.Mono/Myria.World/`, no MonoGame dependency) now holds:
+
+| Part | Contents |
+|---|---|
+| `Navigation/` | `NavMesh`, `NavFace`, `NavMeshLoader`, `SpawnLocator` |
+| `Spawning/` | `MonsterSpawner` (returns plain `MonsterSpawn`s), `SpawnZoneLayout` (deterministic clearings) |
+| `Monsters/` | `SimMonster` (behaviour with a list of `AiTarget`s: nearest target, stays on it, leash, respawn) |
+| `Combat/` | `CombatRules` (all formulas and tuning), `KillRewards` (XP, quest progress via Lib, loot) |
+| `Simulation/` | `WorldSim` (players, monsters per face, movement with access checks, auto-attack, skills, poison/stun, death, mana regen, cooldowns), `SimPlayer`, `SimEvent`s |
+
+`WorldScreen` sends intents to an in-process `WorldSim` and turns its events into text, sound and effects. Behaviour changes made on the way: the death XP penalty is applied once even when several monsters land killing blows in the same tick, and a kill makes every other player attacking that monster drop it as their target.
+
+**For P2, one deliberate offline behaviour that can't carry over:** the client only ticks the sim while no menu, dialog or inventory is open and the player is alive, so the world pauses like before. On the realm the world can't pause for one player, so P2 needs a decision on what happens to a player who has a menu open or is dead (monsters keep attacking? the player is invulnerable while in menus?).
+
 ### Open questions
 
 1. **Where do Myria.World and the Mono realm server live?** A new project in the Myria.Mono repo, a new repo (e.g. alongside `Myria.Server.Realm`), or partly in Myria.Lib (the v0.3 session's repo)?
