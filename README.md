@@ -83,7 +83,14 @@ Myria is split across several repositories under the
   `MonoGame.Content.Builder.Task`, both pinned to `3.8.*`
 - A checked-out copy of [`Myria.Lib`](https://github.com/MyriaGames/MyriaLib)
   as a sibling directory (`../Myria.Lib/Myria.Lib.Core/Myria.Lib.Core.csproj`
-  is referenced directly from `Myria.Mono.csproj`)
+  is referenced directly from `Myria.Mono.csproj`), **checked out on its
+  `v0.3` branch**. Mono uses Lib APIs that only exist on `v0.3` (e.g.
+  `ClassProfile.AttackRange`, `Skill.Range`, `Monster.RespawnSeconds`), so it
+  will not compile against Lib's `main` until `v0.3` is merged there:
+
+  ```bash
+  git clone -b v0.3 https://github.com/MyriaGames/MyriaLib.git Myria.Lib
+  ```
 
 ## Getting Started
 
