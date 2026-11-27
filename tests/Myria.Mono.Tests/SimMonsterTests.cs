@@ -1,5 +1,6 @@
 using System.Numerics;
 using Myria.Lib.Core.Entities;
+using Myria.Lib.Core.Entities.Effects;
 using Myria.Lib.Core.Entities.Monsters;
 using Myria.Mono.Lib.Monsters;
 using Myria.Mono.Lib.Navigation;
@@ -27,8 +28,8 @@ public class SimMonsterTests
         return new SimMonster(template, at, spawnFace: 0);
     }
 
-    private static bool Step(SimMonster m, float dt, List<(int, int)> hits, params AiTarget[] targets)
-        => m.Update(dt, targets, Mesh, (id, dmg) => hits.Add((id, dmg)));
+    private static bool Step(SimMonster m, float dt, List<int> hits, params AiTarget[] targets)
+        => m.Update(dt, targets, Mesh, id => hits.Add(id));
 
     [Fact]
     public void StaysIdle_UntilATargetComesWithinAggroRange()
@@ -99,21 +100,21 @@ public class SimMonsterTests
     public void AttacksItsTarget_OncePerAttackInterval_InMeleeRange()
     {
         var m = NewMonster(new(50, 50));
-        var hits = new List<(int, int)>();
+        var hits = new List<int>();
         var target = new AiTarget(4, new(51, 50)); // within AttackRadius
         Step(m, 0.1f, hits, target);               // aggro
         Step(m, SimMonster.AttackInterval - 0.1f, hits, target);
         Assert.Empty(hits);
         Step(m, 0.2f, hits, target);
         Assert.Single(hits);
-        Assert.Equal(4, hits[0].Item1);
+        Assert.Equal(4, hits[0]);
     }
 
     [Fact]
     public void Stunned_DoesNothing()
     {
         var m = NewMonster(new(50, 50));
-        m.StunTimer = 5f;
+        m.Data.ActiveEffects.Add(new ActiveEffect { DefinitionId = "stun_short", Type = EffectType.Stun, TurnsRemaining = 2 });
         Step(m, 1f, new(), new AiTarget(1, new(52, 50)));
         Assert.Equal(MonsterAiState.Idle, m.State);
     }
@@ -125,7 +126,8 @@ public class SimMonsterTests
         var target = new AiTarget(1, new(58, 50));
         Step(m, 0.1f, new(), target);
         Step(m, 1f, new(), target);               // moved away from spawn
-        m.PoisonTimer = 4f;
+        m.Data.ActiveEffects.Add(new ActiveEffect { DefinitionId = "poison_weak", Type = EffectType.Poison, TurnsRemaining = 3, Magnitude = 4 });
+        m.EffectSourceId = 9;
         m.Data.CurrentHealth = 0;
 
         Assert.False(Step(m, 2f, new(), target));
@@ -136,7 +138,8 @@ public class SimMonsterTests
         Assert.Equal(MonsterAiState.Idle, m.State);
         Assert.Equal(m.Data.MaxHealth, m.Data.CurrentHealth);
         Assert.Equal(new Vector2(50, 50), m.Position);
-        Assert.Equal(0f, m.PoisonTimer);
+        Assert.Empty(m.Data.ActiveEffects);  // effects end with the monster's death
+        Assert.Null(m.EffectSourceId);
     }
 
     [Fact]

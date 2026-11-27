@@ -1,8 +1,10 @@
 using Myria.Lib.Core.Entities;
 using Myria.Lib.Core.Entities.Characters;
+using Myria.Lib.Core.Entities.Effects;
 using Myria.Lib.Core.Entities.Monsters;
 using Myria.Lib.Core.Entities.Skills;
 using Myria.Lib.Core.Services.Manager;
+using Myria.Lib.Core.Systems;
 using Myria.Lib.Core.Systems.Enums;
 using Myria.Mono.Lib.Combat;
 using Myria.Mono.Lib.Monsters;
@@ -11,7 +13,7 @@ using Xunit;
 namespace Myria.Mono.Tests;
 
 /// <summary>
-/// Real-time combat rules and kill rewards in Myria.Mono.Lib (P0, option A). The client offline and the
+/// Real-time combat rules (Lib's fight system in real time) and kill rewards in Myria.Mono.Lib. The client offline and the
 /// Mono realm compute fights with these, so they're pinned with a fixed random source.
 /// </summary>
 [Collection("GameData")]
@@ -34,48 +36,76 @@ public class CombatRulesTests
     private static Monster Dummy(int level = 1, int dex = 0) =>
         new(1, "Dummy", new Stats { Strength = 5, Dexterity = dex }, "", 10) { Level = level };
 
-    // ── Misses ────────────────────────────────────────────────────────────────
+    // ── Hit and dodge (Lib's CombatSystem.HitChance) ──────────────────────────
 
     [Fact]
-    public void Miss_BaseChanceIsFivePercent()
+    public void AutoAttack_AimAtOrAboveEvasion_AlwaysHits()
     {
-        Assert.True(CombatRules.RollMiss(Knight(), Dummy(), new FixedRandom(0.049f)));
-        Assert.False(CombatRules.RollMiss(Knight(), Dummy(), new FixedRandom(0.051f)));
+        var k = Knight(); var m = Dummy(dex: 0);
+        Assert.True(k.TotalAim >= m.TotalEvasion);
+        Assert.True(CombatRules.AutoAttack(k, m, new FixedRandom(0.999f)).Damage > 0);
     }
 
     [Fact]
-    public void Miss_GrowsWithTheTargetsLevelLead_CappedAtFortyPercent()
+    public void AutoAttack_BelowEvasion_HitsWithAimOverEvasion()
     {
-        // 3 levels above: 5% + 9% = 14%
-        Assert.True(CombatRules.RollMiss(Knight(1), Dummy(level: 4), new FixedRandom(0.13f)));
-        Assert.False(CombatRules.RollMiss(Knight(1), Dummy(level: 4), new FixedRandom(0.15f)));
-        // 50 levels above would be 155%, capped at 40%
-        Assert.False(CombatRules.RollMiss(Knight(1), Dummy(level: 51), new FixedRandom(0.41f)));
+        var k = Knight(); var m = Dummy(dex: 200);
+        float chance = CombatSystem.HitChance(k.TotalAim, m.TotalEvasion, m.InstinctDodge);
+        Assert.InRange(chance, 0.01f, 0.99f);
+
+        Assert.True(CombatRules.AutoAttack(k, m, new FixedRandom(chance - 0.01f)).Damage > 0);
+        Assert.Equal(0, CombatRules.AutoAttack(k, m, new FixedRandom(chance + 0.01f)).Damage);   // missed
     }
 
-    // ── Damage ────────────────────────────────────────────────────────────────
+    [Fact]
+    public void MonsterAttack_TheRogueKeepsItsInstinctDodge_TheKnightDoesNot()
+    {
+        var monster = Dummy(level: 5, dex: 50);
+        var rogue   = new Character("R", new Stats()) { Class = CharacterClass.Rogue };
+        var knight  = new Character("K", new Stats()) { Class = CharacterClass.Knight };
+        Assert.True(rogue.InstinctDodge > 0f);
+        Assert.Equal(0f, knight.InstinctDodge);
+        Assert.True(monster.TotalAim >= rogue.TotalEvasion && monster.TotalAim >= knight.TotalEvasion);
+
+        // A roll near 1: without Instinct an aim >= evasion attack always lands, with it it's dodged.
+        Assert.True(CombatRules.MonsterAttack(monster, knight, new FixedRandom(0.999f)) > 0);
+        Assert.Equal(0, CombatRules.MonsterAttack(monster, rogue, new FixedRandom(0.999f)));
+    }
+
+    // ── Damage (Lib's rules) ──────────────────────────────────────────────────
 
     [Fact]
-    public void AutoAttack_CritMultipliesTheNormalHit()
+    public void AutoAttack_CanCrit_AndACritHitsHarder()
     {
         var k = Knight(); var m = Dummy();
-        var (normal, crit1) = CombatRules.AutoAttackDamage(k, m, new FixedRandom(0.9f));
-        var (critDmg, crit2) = CombatRules.AutoAttackDamage(k, m, new FixedRandom(0.1f));
+        var (normal, crit1) = CombatRules.AutoAttack(k, m, new FixedRandom(0.9f));   // above any crit chance
+        var (critDmg, crit2) = CombatRules.AutoAttack(k, m, new FixedRandom(0.0f));  // below it
 
         Assert.False(crit1);
         Assert.True(crit2);
-        Assert.Equal((int)(normal * CombatRules.CritMultiplier), critDmg);
-        int atk = k.TotalPhysicalAttack;
-        Assert.Equal(Math.Max(atk / 5, atk - m.DefandPhysical()) + k.Level * 5, normal);
+        Assert.True(critDmg > normal);
     }
 
     [Fact]
-    public void Damage_IsAlwaysAtLeastOne()
+    public void Skills_UseLibsDamageAndHealRules_AtLeastOne()
     {
+        var k = Knight(); var m = Dummy();
+        var strike = new Skill { Type = SkillType.Physical, ScalingFactor = 1.5f, StatToScaleFrom = "ATK" };
+        Assert.Equal(CombatSystem.SkillDamage(k, strike, m), CombatRules.SkillDamage(k, strike, m));
+
         var weak = new Skill { Type = SkillType.Physical, ScalingFactor = 0f };
-        Assert.Equal(1, CombatRules.SkillDamage(Knight(), weak, Dummy()));
-        Assert.Equal(1, CombatRules.MonsterHitDamage(0, Knight()));
-        Assert.True(CombatRules.ManaRegenAmount(Knight()) >= 1);
+        Assert.Equal(1, CombatRules.SkillDamage(k, weak, m));
+
+        var heal = new Skill { IsHealing = true, ScalingFactor = 1f, StatToScaleFrom = "SPR" };
+        Assert.Equal(CombatSystem.SkillHeal(k, heal), CombatRules.HealAmount(k, heal));
+        Assert.True(CombatRules.ManaRegenAmount(k) >= 1);
+    }
+
+    [Fact]
+    public void SkillCooldown_IsTheLibCooldownInTurns_AtLeastTheGlobalCooldown()
+    {
+        Assert.Equal(CombatRules.GlobalCooldown, CombatRules.SkillCooldown(new Skill { Cooldown = 0 }));
+        Assert.Equal(3 * CombatRules.CombatTurn, CombatRules.SkillCooldown(new Skill { Cooldown = 3 }));
     }
 
     // ── Reach ─────────────────────────────────────────────────────────────────
@@ -92,29 +122,31 @@ public class CombatRulesTests
         Assert.Equal(3f,  CombatRules.SkillRange(new Skill { Range = 3f }, archer));
     }
 
-    // ── Status effects ────────────────────────────────────────────────────────
+    // ── Effects (Lib's data-driven skill effects) ─────────────────────────────
 
     [Fact]
-    public void MagicalSkill_CanPoison_ButNotTwice()
+    public void CreateEffects_BuildsTheSkillsLibEffects_FromEffectsJson()
     {
-        var m = new SimMonster(Dummy(), new(0, 0), 0);
-        var magic = new Skill { Type = SkillType.Magical };
+        var skill = new Skill
+        {
+            Id = "test", ScalingFactor = 1f, StatToScaleFrom = "ATK",
+            Effects =
+            [
+                new SkillEffectEntry { EffectId = "stun_short" },
+                new SkillEffectEntry { EffectId = "def_buff_minor", ApplyTo = EffectTarget.Caster },
+                new SkillEffectEntry { EffectId = "no_such_effect" },
+            ],
+        };
 
-        Assert.Equal(StatusEffect.Poisoned, CombatRules.TryApplyStatus(Knight(), magic, m, new FixedRandom(0.1f)));
-        Assert.Equal(CombatRules.PoisonDuration, m.PoisonTimer);
-        Assert.Equal(StatusEffect.None, CombatRules.TryApplyStatus(Knight(), magic, m, new FixedRandom(0.1f)));
+        var effects = CombatRules.CreateEffects(Knight(), skill).ToList();
+
+        Assert.Equal(2, effects.Count);                                       // unknown id skipped
+        Assert.Equal(EffectType.Stun, effects[0].Effect.Type);
+        Assert.True(effects[0].Effect.TurnsRemaining > 0);
+        Assert.Equal(EffectTarget.Caster, effects[1].Entry.ApplyTo);
+        Assert.All(effects, e => Assert.Equal("RulesTest", e.Effect.SourceCharacterName));
     }
 
-    [Fact]
-    public void PhysicalSkill_CanStun_AboveTheChanceItDoesNot()
-    {
-        var m = new SimMonster(Dummy(), new(0, 0), 0);
-        var phys = new Skill { Type = SkillType.Physical };
-
-        Assert.Equal(StatusEffect.None, CombatRules.TryApplyStatus(Knight(), phys, m, new FixedRandom(0.5f)));
-        Assert.Equal(StatusEffect.Stunned, CombatRules.TryApplyStatus(Knight(), phys, m, new FixedRandom(0.05f)));
-        Assert.Equal(CombatRules.StunDuration, m.StunTimer);
-    }
 
     // ── Kill rewards ──────────────────────────────────────────────────────────
 

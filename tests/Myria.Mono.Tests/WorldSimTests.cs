@@ -1,10 +1,12 @@
 using System.Numerics;
 using Myria.Lib.Core.Entities;
 using Myria.Lib.Core.Entities.Characters;
+using Myria.Lib.Core.Entities.Effects;
 using Myria.Lib.Core.Entities.Maps;
 using Myria.Lib.Core.Entities.Monsters;
 using Myria.Lib.Core.Entities.Skills;
 using Myria.Lib.Core.Systems.Enums;
+using Myria.Mono.Lib.Combat;
 using Myria.Mono.Lib.Monsters;
 using Myria.Mono.Lib.Navigation;
 using Myria.Mono.Lib.Simulation;
@@ -177,6 +179,134 @@ public class WorldSimTests
         sim.SetTarget(1, sim.MonstersOnFace(0)[0]);
         TickFor(sim, 6f, 0.05f);
         Assert.Equal(mana, c.CurrentMana);
+    }
+
+    // ── Lib's fight rules in real time ────────────────────────────────────────
+
+    /// <summary>A Random whose rolls always return the given value.</summary>
+    private sealed class FixedRandom(float value) : Random
+    {
+        public override float  NextSingle() => value;
+        public override double NextDouble() => value;
+    }
+
+    private static Skill SkillWith(string effectId, string target = SkillTarget.SingleEnemy, float scaling = 0.1f)
+        => new()
+        {
+            Id = "fx_" + effectId, Target = target, ManaCost = 0, ScalingFactor = scaling,
+            Type = SkillType.Physical, StatToScaleFrom = "ATK",
+            Effects = [new SkillEffectEntry { EffectId = effectId }],
+        };
+
+    [Fact]
+    public void Monsters_RollTheirAttacks_TheRoguesInstinctDodgesThem()
+    {
+        var sim = new WorldSim(Mesh, SpawnZoneLayout.Build(Mesh, id => id == 1),
+            roomById: id => id == 1 ? MonsterRoom : null, canEnter: (_, _) => true, isNight: () => false,
+            rng: new FixedRandom(0.999f));
+        var rogue = new Character("Rogue", new Stats()) { Class = CharacterClass.Rogue };
+        rogue.CurrentHealth = rogue.MaxHealth;
+        sim.AddPlayer(1, rogue, new Vector2(10, 10));
+        var m = sim.MonstersOnFace(0)[0];
+        PlaceNextTo(sim, 1, m);
+
+        var events = TickFor(sim, 6f);
+
+        Assert.Contains(events, e => e is DodgedEvent d && d.Monster == m);
+        Assert.DoesNotContain(events, e => e is PlayerHitEvent);
+        Assert.Equal(rogue.MaxHealth, rogue.CurrentHealth);
+    }
+
+    [Fact]
+    public void StunSkill_PutsLibsStunOnTheMonster_ItStopsAttacking_ThenItWearsOff()
+    {
+        var sim = NewSim();
+        var c = Knight();
+        sim.AddPlayer(1, c, new Vector2(10, 10));
+        var m = sim.MonstersOnFace(0)[0];
+        m.Data.CurrentHealth = 100_000;
+        PlaceNextTo(sim, 1, m);
+        sim.SetTarget(1, m);
+
+        Assert.Equal(SkillUse.Cast, sim.UseSkill(1, SkillWith("stun_short")));
+        var cast = sim.DrainEvents();
+        Assert.Contains(cast, e => e is EffectAppliedEvent { Effect.Type: EffectType.Stun } fx && fx.Monster == m);
+        Assert.True(m.IsStunned);
+
+        int turns = m.Data.ActiveEffects.Single().TurnsRemaining;
+        var stunned = TickFor(sim, turns * CombatRules.CombatTurn - 0.2f);
+        Assert.DoesNotContain(stunned, e => e is PlayerHitEvent h && h.Monster == m || e is DodgedEvent d && d.Monster == m);
+
+        TickFor(sim, 0.4f);
+        Assert.False(m.IsStunned);
+    }
+
+    [Fact]
+    public void Poison_TicksOncePerCombatTurn_AndItsKillGoesToTheCaster()
+    {
+        var sim = NewSim();
+        var c = Knight();
+        sim.AddPlayer(1, c, new Vector2(10, 10));
+        var m = sim.MonstersOnFace(0)[0];
+        m.Data.CurrentHealth = 100_000;
+        PlaceNextTo(sim, 1, m);
+        sim.SetTarget(1, m);
+
+        sim.UseSkill(1, SkillWith("poison_weak"));
+        sim.DrainEvents();
+        Assert.True(m.IsPoisoned);
+
+        var firstTurn = TickFor(sim, CombatRules.CombatTurn + 0.05f, 0.05f);
+        Assert.Single(firstTurn.OfType<MonsterDamagedEvent>(), e => e.Source == DamageSource.Poison && e.PlayerId == 1);
+
+        m.Data.CurrentHealth = 1;
+        var events = TickFor(sim, CombatRules.CombatTurn + 0.05f, 0.05f);
+        var kill = Assert.Single(events.OfType<MonsterKilledEvent>());
+        Assert.Equal(1, kill.PlayerId);
+    }
+
+    [Fact]
+    public void Silenced_CantUseSkills_Stunned_CantActAtAll()
+    {
+        var sim = NewSim();
+        var c = Knight();
+        var p = sim.AddPlayer(1, c, new Vector2(150, 50));
+        var heal = new Skill { Id = "heal", Target = SkillTarget.Self, IsHealing = true, ScalingFactor = 1f };
+
+        c.ActiveEffects.Add(new ActiveEffect { DefinitionId = "silence_short", Type = EffectType.Silence, TurnsRemaining = 2 });
+        Assert.Equal(SkillUse.Silenced, sim.UseSkill(1, heal));
+
+        c.ActiveEffects.Clear();
+        c.ActiveEffects.Add(new ActiveEffect { DefinitionId = "stun_short", Type = EffectType.Stun, TurnsRemaining = 2 });
+        Assert.Equal(SkillUse.Stunned, sim.UseSkill(1, heal));
+        sim.SetMoveDirection(1, new Vector2(1, 0));
+        sim.Tick(0.5f);
+        Assert.Equal(150, p.Position.X, 3);                 // can't move either
+
+        TickFor(sim, 2 * CombatRules.CombatTurn + 0.2f);    // two turns later it wore off
+        Assert.Empty(c.ActiveEffects);
+        Assert.True(p.Position.X > 150);
+    }
+
+    [Fact]
+    public void Lifesteal_HealsOncePerCast_FromAllTheDamageAnAreaSkillDealt()
+    {
+        var sim = NewSim();
+        var c = Knight();
+        sim.AddPlayer(1, c, new Vector2(10, 10));
+        var monsters = sim.MonstersOnFace(0);
+        foreach (var mon in monsters) { mon.Position = new Vector2(10, 10); mon.Data.CurrentHealth = 100_000; }
+        sim.Teleport(1, new Vector2(11, 10));
+        c.CurrentHealth = 1;
+
+        sim.UseSkill(1, SkillWith("lifesteal_soul", SkillTarget.AllEnemies, scaling: 2f));
+        var events = sim.DrainEvents();
+
+        var area = Assert.Single(events.OfType<AreaHitEvent>());
+        Assert.Equal(monsters.Count, area.Hits);
+        var healed = Assert.Single(events.OfType<HealedEvent>());
+        Assert.Equal(1 + healed.Amount, c.CurrentHealth);
+        Assert.DoesNotContain(events, e => e is EffectAppliedEvent);   // instant, never applied to a monster
     }
 
     // ── Death ─────────────────────────────────────────────────────────────────

@@ -1,6 +1,7 @@
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
+using Myria.Lib.Core.Entities.Effects;
 using Myria.Lib.Core.Entities.Maps;
 using Myria.Lib.Core.Entities.Characters;
 using Myria.Lib.Core.Entities.NPCs;
@@ -746,7 +747,8 @@ public class WorldScreen : Screen
             switch (e)
             {
                 case MonsterDamagedEvent d when d.Source == DamageSource.AutoAttack:
-                    AddFloatText($"-{d.Damage}", new Color(220, 120, 80));
+                    AddFloatText(d.Crit ? LF("mono.world.crit", d.Damage) : $"-{d.Damage}",
+                                 d.Crit ? new Color(255, 200, 60) : new Color(220, 120, 80));
                     break;
                 case MonsterDamagedEvent d when d.Source == DamageSource.Skill:
                     AddFloatText($"-{d.Damage}", new Color(220, 80, 80));
@@ -760,11 +762,14 @@ public class WorldScreen : Screen
                 case MissedEvent:
                     ShowInfo(L("mono.world.miss"), new Color(180, 180, 180));
                     break;
-                case StatusAppliedEvent s when s.Effect == StatusEffect.Poisoned:
-                    ShowInfo(L("mono.world.poisoned"), new Color(60, 200, 60));
+                case DodgedEvent:
+                    AddFloatText(L("mono.world.dodge"), new Color(170, 200, 230));
                     break;
-                case StatusAppliedEvent s when s.Effect == StatusEffect.Stunned:
-                    ShowInfo(L("mono.world.stunned"), new Color(140, 140, 220));
+                case EffectAppliedEvent fx:
+                    ShowEffect(fx);
+                    break;
+                case ManaRestoredEvent mana:
+                    AddFloatText(LF("mono.world.mana_mp", mana.Amount), new Color(60, 120, 210));
                     break;
                 case AreaHitEvent a:
                     AddFloatText(LF("mono.world.aoe_hit", a.TotalDamage, a.Hits), new Color(220, 160, 60));
@@ -791,6 +796,22 @@ public class WorldScreen : Screen
                     UpdateFace(f.ToFace, announce: true);
                     break;
             }
+        }
+    }
+
+    /// <summary>Feedback for a Lib effect a skill applied: the common ones by their own text, the
+    /// rest by the effect's name.</summary>
+    private void ShowEffect(EffectAppliedEvent fx)
+    {
+        switch (fx.Effect.Type)
+        {
+            case EffectType.Poison:  ShowInfo(L("mono.world.poisoned"), new Color(60, 200, 60));   break;
+            case EffectType.Stun:    ShowInfo(L("mono.world.stunned"), new Color(140, 140, 220));  break;
+            case EffectType.Silence: ShowInfo(L("mono.world.silenced"), new Color(170, 120, 200)); break;
+            default:
+                ShowInfo(LF(fx.Monster == null ? "mono.world.effect_self" : "mono.world.effect_target", fx.Effect.Name),
+                         new Color(200, 190, 140));
+                break;
         }
     }
 
@@ -1016,6 +1037,8 @@ public class WorldScreen : Screen
             case SkillUse.NotReady:      AddFloatText(L("mono.world.not_ready"), Theme.ForegroundDim);          break;
             case SkillUse.NotEnoughMana: AddFloatText(L("mono.world.not_enough_mana"), new Color(60, 120, 210)); break;
             case SkillUse.NoTarget:      AddFloatText(L("mono.world.no_target"), new Color(200, 100, 60));       break;
+            case SkillUse.Stunned:       AddFloatText(L("mono.world.cant_act_stunned"), new Color(140, 140, 220)); break;
+            case SkillUse.Silenced:      AddFloatText(L("mono.world.cant_cast_silenced"), new Color(170, 120, 200)); break;
         }
     }
 

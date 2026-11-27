@@ -27,10 +27,6 @@ public sealed class WorldMonster
     public float Yaw       { get => Sim.Yaw; set => Sim.Yaw = value; }
     public int   SpawnFace => Sim.SpawnFace;
 
-    public float PoisonTimer  { get => Sim.PoisonTimer;  set => Sim.PoisonTimer  = value; }
-    public float PoisonTick   { get => Sim.PoisonTick;   set => Sim.PoisonTick   = value; }
-    public int   PoisonDamage { get => Sim.PoisonDamage; set => Sim.PoisonDamage = value; }
-    public float StunTimer    { get => Sim.StunTimer;    set => Sim.StunTimer    = value; }
     public bool  IsPoisoned => Sim.IsPoisoned;
     public bool  IsStunned  => Sim.IsStunned;
 

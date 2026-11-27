@@ -21,8 +21,8 @@ Mono's gameplay doesn't fit that model:
 |---|---|---|
 | Space | Room id only (`CharacterPresenceService`) | Continuous XZ position on a navmesh. Each face has a Lib `RoomId` (face ≈ room) |
 | Monsters | Cloned per encounter from a template. No position, no lifetime. Rooms only keep a population count | Persistent per-face `WorldMonster`s with position, aggro/leash AI, respawn timers |
-| Combat | Turn-based `CombatEncounter`. The enemy's turn runs inside the player's call | Real time: 1.5 s auto-attack, 1.5 s global cooldown, 1.8 s monster swings, range checks, AoE radius 8, poison/stun ticks |
-| Damage math | Lib (`CombatEncounter`) | Mostly local formulas in `WorldScreen` (`DoAutoAttack`, `CalcDamage`, `RollMiss`, `TryApplyStatus`) |
+| Combat | Turn-based `CombatEncounter`. The enemy's turn runs inside the player's call | Real time: 1.5 s auto-attack, cooldowns of max(1.5 s, Lib cooldown × 1.5 s), 1.8 s monster swings, range checks, AoE radius 8, Lib effects ticking every 1.5 s |
+| Damage math | Lib (`CombatEncounter`) | Lib's rules in real time (since 2026-11-27): `CombatSystem` hit/dodge with Instinct, damage, block, crits, skill damage and heals, and Lib's data-driven skill effects (`EffectFactory`/`EffectProcessor`), one Lib turn = 1.5 s. Before that: local formulas in `WorldScreen` (`RollMiss`, `TryApplyStatus`) |
 | Timing | Request-driven. The only background tick is the 10-minute world tick | 60 Hz frame loop, with all timers integrated per frame |
 | Rewards | Computed on the server | Computed on the client (`OnMonsterKilled` → `GainXp`, `LootGenerator`) |
 
@@ -184,8 +184,8 @@ P0 is client-side work that's useful even if server work starts later: it's the 
 | `Navigation/` | `NavMesh`, `NavFace`, `NavMeshLoader`, `SpawnLocator` |
 | `Spawning/` | `MonsterSpawner` (returns plain `MonsterSpawn`s), `SpawnZoneLayout` (deterministic clearings) |
 | `Monsters/` | `SimMonster` (behaviour with a list of `AiTarget`s: nearest target, stays on it, leash, respawn) |
-| `Combat/` | `CombatRules` (all formulas and tuning), `KillRewards` (XP, quest progress via Lib, loot) |
-| `Simulation/` | `WorldSim` (players, monsters per face, movement with access checks, auto-attack, skills, poison/stun, death, mana regen, cooldowns), `SimPlayer`, `SimEvent`s |
+| `Combat/` | `CombatRules` (Lib's fight rules in real time: reach, time, and calls into Lib's `CombatSystem`/effects), `KillRewards` (XP, quest progress via Lib, loot) |
+| `Simulation/` | `WorldSim` (players, monsters per face, movement with access checks, auto-attack, skills, Lib effects (stun, silence, poison, buffs, lifesteal ...), dodges, death, mana regen, cooldowns), `SimPlayer`, `SimEvent`s |
 
 `WorldScreen` sends intents to an in-process `WorldSim` and turns its events into text, sound and effects. Behaviour changes made on the way: the death XP penalty is applied once even when several monsters land killing blows in the same tick, and a kill makes every other player attacking that monster drop it as their target.
 
