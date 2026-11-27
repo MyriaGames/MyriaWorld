@@ -1,14 +1,14 @@
 using System.Numerics;
 using Myria.Lib.Core.Entities;
 using Myria.Lib.Core.Entities.Monsters;
-using Myria.World.Monsters;
-using Myria.World.Navigation;
+using Myria.Mono.Lib.Monsters;
+using Myria.Mono.Lib.Navigation;
 using Xunit;
 
 namespace Myria.Mono.Tests;
 
 /// <summary>
-/// Monster behaviour in Myria.World (P0, option A): the same code runs offline in the client and
+/// Monster behaviour in Myria.Mono.Lib (P0, option A): the same code runs offline in the client and
 /// authoritatively on the Mono realm, so it's pinned here without any graphics.
 /// </summary>
 public class SimMonsterTests

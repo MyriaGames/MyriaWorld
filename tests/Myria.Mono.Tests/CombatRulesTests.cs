@@ -4,14 +4,14 @@ using Myria.Lib.Core.Entities.Monsters;
 using Myria.Lib.Core.Entities.Skills;
 using Myria.Lib.Core.Services.Manager;
 using Myria.Lib.Core.Systems.Enums;
-using Myria.World.Combat;
-using Myria.World.Monsters;
+using Myria.Mono.Lib.Combat;
+using Myria.Mono.Lib.Monsters;
 using Xunit;
 
 namespace Myria.Mono.Tests;
 
 /// <summary>
-/// Real-time combat rules and kill rewards in Myria.World (P0, option A). The client offline and the
+/// Real-time combat rules and kill rewards in Myria.Mono.Lib (P0, option A). The client offline and the
 /// Mono realm compute fights with these, so they're pinned with a fixed random source.
 /// </summary>
 [Collection("GameData")]

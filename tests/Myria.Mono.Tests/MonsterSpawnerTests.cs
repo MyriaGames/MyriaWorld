@@ -1,8 +1,8 @@
 using Myria.Lib.Core.Entities;
 using Myria.Lib.Core.Entities.Maps;
 using Myria.Lib.Core.Entities.Monsters;
-using Myria.World.Spawning;
-using Myria.World.Navigation;
+using Myria.Mono.Lib.Spawning;
+using Myria.Mono.Lib.Navigation;
 using Xunit;
 
 namespace Myria.Mono.Tests;

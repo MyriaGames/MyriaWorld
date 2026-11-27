@@ -32,7 +32,7 @@ public class WorldScreen : Screen
     private WorldDecorations  _decorations  = null!;
     private WorldPaths        _paths        = null!;
     private SpawnZoneDecals   _spawnZones   = null!;
-    private SpawnZoneLayout   _spawnLayout  = null!; // shared with the future Mono realm (Myria.World)
+    private SpawnZoneLayout   _spawnLayout  = null!; // shared with the future Mono realm (Myria.Mono.Lib)
 
     // Character mesh
     private VertexPositionColorTexture[] _playerVerts = null!;
@@ -43,7 +43,7 @@ public class WorldScreen : Screen
     private Room?  _currentRoom;
     private string _roomName    = "";
 
-    // ── World simulation (Myria.World) ─────────────────────────────────────────
+    // ── World simulation (Myria.Mono.Lib) ─────────────────────────────────────────
     // The real-time world runs in WorldSim, the same host the Mono realm will run. This screen only
     // sends intents (move, target, attack, skill) and draws what the sim reports. Offline there's
     // one player, the local one.
@@ -106,7 +106,7 @@ public class WorldScreen : Screen
 
     // ── Combat / skills ───────────────────────────────────────────────────────
     // Auto-attack, queued skills and cooldowns live in the sim's player (_simPlayer); tuning in
-    // Myria.World's CombatRules.
+    // Myria.Mono.Lib's CombatRules.
     private IReadOnlyDictionary<string, float> _cooldowns => _simPlayer.Cooldowns;  // for the skill bar
     private const float GlobalCooldown  = CombatRules.GlobalCooldown;
 
@@ -283,7 +283,7 @@ public class WorldScreen : Screen
             ? new System.Numerics.Vector2(sx, sz) : null;
         var start = SpawnLocator.ResolveStart(_navMesh, savedPos, _player.CurrentRoomId, CanEnterRoomId);
 
-        // The world simulation (Myria.World): offline it runs here, in-process, with the local
+        // The world simulation (Myria.Mono.Lib): offline it runs here, in-process, with the local
         // player as its only player. The Mono realm will run the same WorldSim for everyone.
         _sim = new WorldSim(_navMesh, _spawnLayout,
             roomById: WorldDataService.GetRoom,
@@ -1019,7 +1019,7 @@ public class WorldScreen : Screen
         }
     }
 
-    // GM1/GM3/GM6: presents a kill. The sim already paid the rewards (Myria.World's KillRewards):
+    // GM1/GM3/GM6: presents a kill. The sim already paid the rewards (Myria.Mono.Lib's KillRewards):
     // XP, quest kill progress and loot. Items that didn't fit a full inventory lie at the kill
     // site, picked up later with Interact.
     private void PresentKill(WorldMonster m, KillReward reward)

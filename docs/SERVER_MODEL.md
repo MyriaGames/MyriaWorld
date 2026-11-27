@@ -157,10 +157,10 @@ Mono client ◄── SignalR ──► Mono realm server (new)
    │                            ├─ characters + persistence (own DB)
    └── offline: same sim,       └─ non-combat actions (shop/craft/quests) via Lib
        in-process host
-            both use: Myria.World (shared, XNA-free simulation) + Myria.Lib (game data and rules)
+            both use: Myria.Mono.Lib (shared, XNA-free simulation) + Myria.Lib (game data and rules)
 ```
 
-- **One simulation, two hosts.** The real-time world (navmesh, spawn zones, monster AI, combat formulas, HP/MP rules) moves out of `WorldScreen` into a shared library, **Myria.World**, with no MonoGame or graphics dependency (`System.Numerics` instead of XNA math). The Mono realm server runs it authoritatively. Offline play runs the *same* code in-process, so the client always talks to a simulation host: in-process offline, remote online. Offline and online can't drift apart, and the `IGameActions` seam from slices 1 and 3 becomes this host interface.
+- **One simulation, two hosts.** The real-time world (navmesh, spawn zones, monster AI, combat formulas, HP/MP rules) moves out of `WorldScreen` into a shared library, **Myria.Mono.Lib** (first called Myria.World), with no MonoGame or graphics dependency (`System.Numerics` instead of XNA math). The Mono realm server runs it authoritatively. Offline play runs the *same* code in-process, so the client always talks to a simulation host: in-process offline, remote online. Offline and online can't drift apart, and the `IGameActions` seam from slices 1 and 3 becomes this host interface.
 - **Mono realm server:** a new ASP.NET Core project, not an extension of `GameHub`, whose turn-based, request-driven model doesn't fit. It validates the Auth server's JWTs with the shared signing key, as every realm does. It has its own database for Mono characters and uses Lib for data and rules (classes, items, quests, crafting, gathering).
 - **Netcode:** the client sends input (movement direction plus sequence number, target, skill use). The server sends state snapshots for nearby entities at 10–20 Hz. The client predicts its own movement and reconciles with the server, and interpolates everything else (NA2). Interest management by room/face groups (NA3). SignalR first, since the infrastructure exists; the transport is kept behind an interface so it can change later (NA1).
 - **Auth realm directory:** add a client/ruleset field so Mono lists only Mono realms and WPF/Console only theirs (small Auth change).
@@ -169,15 +169,15 @@ Mono client ◄── SignalR ──► Mono realm server (new)
 
 | # | Phase | Where | Result |
 |---|---|---|---|
-| P0 | Extract the simulation into **Myria.World**; offline Mono runs through an in-process host. Covers the remaining refactor (slice 2: combat, kill rewards, HP/MP) | client + new shared lib | Same game offline, but the world logic is server-ready and unit-testable |
+| P0 | Extract the simulation into **Myria.Mono.Lib**; offline Mono runs through an in-process host. Covers the remaining refactor (slice 2: combat, kill rewards, HP/MP) | client + new shared lib | Same game offline, but the world logic is server-ready and unit-testable |
 | P1 | Mono realm skeleton: JWT auth, character list/create/delete/load (SV5 on the Mono realm); Auth realm directory gets a client field | new server, Auth | Log in, pick a Mono realm, manage characters |
-| P2 | Server tick loop running Myria.World: authoritative movement, monsters, combat for one player; client prediction and interpolation | server + client | Play online alone; the server decides everything |
+| P2 | Server tick loop running Myria.Mono.Lib: authoritative movement, monsters, combat for one player; client prediction and interpolation | server + client | Play online alone; the server decides everything |
 | P3 | Several players in one zone: see each other (MP1), **fight the same monsters**, interest management (NA1–NA3), group rules (XP/loot sharing, tagging) | server + client | The goal: fighting together |
 | P4 | Non-combat actions online (shop, craft, quests, gather) through the host interface; chat, parties (MP2–MP3) | server + client | Feature-complete online loop |
 
 P0 is client-side work that's useful even if server work starts later: it's the prerequisite for everything else, and it keeps offline play working.
 
-**P0 status (2026-11-26): done in code, not yet play-tested.** `Myria.World` (its own repo since 2026-11-26, `../Myria.World/` next to Myria.Lib, no MonoGame dependency) now holds:
+**P0 status (2026-11-26): done in code, not yet play-tested.** `Myria.Mono.Lib` (named `Myria.World` until 2026-11-27; its own repo next to Myria.Lib, project at `../Myria.Mono.Lib/Myria.Mono.Lib/`, no MonoGame dependency) now holds:
 
 | Part | Contents |
 |---|---|
@@ -193,6 +193,6 @@ P0 is client-side work that's useful even if server work starts later: it's the 
 
 ### Open questions
 
-1. **Where do Myria.World and the Mono realm server live?** A new project in the Myria.Mono repo, a new repo (e.g. alongside `Myria.Server.Realm`), or partly in Myria.Lib (the v0.3 session's repo)?
-2. **Who builds the server:** this Mono session, the v0.3 session, or both, split by phase?
+1. ~~Where do the shared simulation and the Mono realm server live?~~ **Answered (2026-11-27):** two repos next to Myria.Lib. **Myria.Mono.Lib** (GitHub `MyriaMonoLib`) is the shared simulation library, used by the client and the server, the way Myria.Lib is shared. **Myria.MonoRealm** (GitHub `MyriaMonoRealm`) holds only the realm server, `Myria.Server.MonoRealm`.
+2. ~~Who builds the server?~~ **Answered:** the Mono session. The one Auth change (realm directory per client, so Mono lists only Mono realms) is v0.3 work for the v0.3 session (agent notes MONO-006); live v0.2 Auth stays unchanged.
 3. Tick rate and snapshot rate. Proposal: 20 Hz simulation, 10–20 Hz snapshots, tuned in P2.

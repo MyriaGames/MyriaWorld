@@ -5,10 +5,10 @@ using Myria.Lib.Core.Entities.Maps;
 using Myria.Lib.Core.Entities.Monsters;
 using Myria.Lib.Core.Entities.Skills;
 using Myria.Lib.Core.Systems.Enums;
-using Myria.World.Monsters;
-using Myria.World.Navigation;
-using Myria.World.Simulation;
-using Myria.World.Spawning;
+using Myria.Mono.Lib.Monsters;
+using Myria.Mono.Lib.Navigation;
+using Myria.Mono.Lib.Simulation;
+using Myria.Mono.Lib.Spawning;
 using Xunit;
 
 namespace Myria.Mono.Tests;

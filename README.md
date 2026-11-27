@@ -92,16 +92,16 @@ Myria is split across several repositories under the
   git clone -b v0.3 https://github.com/MyriaGames/MyriaLib.git Myria.Lib
   ```
 
-- A checked-out copy of [`MyriaMonoRealm`](https://github.com/MyriaGames/MyriaMonoRealm)
-  as a sibling directory named **`Myria.World`**
-  (`../Myria.World/Myria.World.csproj` is referenced from `Myria.Mono.csproj`).
-  It holds the shared real-time world simulation (navmesh, monsters, combat,
-  the `WorldSim` host) that Mono runs in-process offline and the Mono realm
-  server will run online. It references Lib the same way, so the three folders
-  sit side by side:
+- A checked-out copy of [`MyriaMonoLib`](https://github.com/MyriaGames/MyriaMonoLib)
+  as a sibling directory named **`Myria.Mono.Lib`**
+  (`../Myria.Mono.Lib/Myria.Mono.Lib/Myria.Mono.Lib.csproj` is referenced from
+  `Myria.Mono.csproj`). It holds the shared real-time world simulation (navmesh,
+  monsters, combat, the `WorldSim` host) that Mono runs in-process offline and
+  the Mono realm server ([`MyriaMonoRealm`](https://github.com/MyriaGames/MyriaMonoRealm))
+  runs online. It references Lib the same way, so the folders sit side by side:
 
   ```bash
-  git clone https://github.com/MyriaGames/MyriaMonoRealm.git Myria.World
+  git clone https://github.com/MyriaGames/MyriaMonoLib.git Myria.Mono.Lib
   ```
 
 ## Getting Started

@@ -2,13 +2,13 @@ using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Myria.Lib.Core.Entities.Monsters;
 using Myria.Lib.Core.Systems.Enums;
-using Myria.World.Monsters;
+using Myria.Mono.Lib.Monsters;
 
 namespace Myria.Mono.World;
 
 /// <summary>
 /// Client-side view of a live monster: a <see cref="SimMonster"/> (gameplay state and behaviour,
-/// shared with the Mono realm via Myria.World) plus what only the client needs: a pre-baked
+/// shared with the Mono realm via Myria.Mono.Lib) plus what only the client needs: a pre-baked
 /// local-space mesh, the hit flash and the height above the navmesh plane. The gameplay properties
 /// just forward to <see cref="Sim"/>, so callers keep using one object.
 /// </summary>

@@ -1,12 +1,12 @@
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
-using Myria.World.Spawning;
+using Myria.Mono.Lib.Spawning;
 
 namespace Myria.Mono.World;
 
 /// <summary>
 /// Draws the monster-spawn clearings of a <see cref="SpawnZoneLayout"/> as ground decals, so players
-/// can see where danger clusters. Rendering only: where the clearings are is decided in Myria.World,
+/// can see where danger clusters. Rendering only: where the clearings are is decided in Myria.Mono.Lib,
 /// identically on client and server.
 /// </summary>
 public sealed class SpawnZoneDecals : IDisposable

@@ -1,5 +1,5 @@
 using System.Numerics;
-using Myria.World.Navigation;
+using Myria.Mono.Lib.Navigation;
 using Xunit;
 
 namespace Myria.Mono.Tests;

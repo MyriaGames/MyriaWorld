@@ -30,16 +30,16 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Myria.Lib\Myria.Lib.Core\Myria.Lib.Core.csproj" />
-    <!-- The shared, graphics-free world simulation (also used by the future Mono realm server).
-         Its own repo next to this one, like Myria.Lib. -->
-    <ProjectReference Include="..\Myria.World\Myria.World.csproj" />
+    <!-- Myria.Mono.Lib: the shared, graphics-free world simulation (also used by the Mono realm
+         server). Its own repo next to this one, like Myria.Lib. -->
+    <ProjectReference Include="..\Myria.World\Myria.Mono.Lib\Myria.Mono.Lib.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <Using Include="Myria.World.Navigation" />
-    <Using Include="Myria.World.Spawning" />
-    <Using Include="Myria.World.Monsters" />
-    <Using Include="Myria.World.Combat" />
-    <Using Include="Myria.World.Simulation" />
+    <Using Include="Myria.Mono.Lib.Navigation" />
+    <Using Include="Myria.Mono.Lib.Spawning" />
+    <Using Include="Myria.Mono.Lib.Monsters" />
+    <Using Include="Myria.Mono.Lib.Combat" />
+    <Using Include="Myria.Mono.Lib.Simulation" />
   </ItemGroup>
   <ItemGroup>
     <!-- ServerApiService.UseHandlerForTests: lets tests swap the HTTP transport. -->
