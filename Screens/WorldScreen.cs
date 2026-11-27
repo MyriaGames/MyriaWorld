@@ -237,7 +237,7 @@ public class WorldScreen : Screen
 
         _effect = new BasicEffect(gd) { VertexColorEnabled = true, LightingEnabled = false };
 
-        _navMesh     = NavMeshLoader.Load(Path.Combine("Content", "world.json"));
+        _navMesh     = WorldData.LoadNavMesh();
         _heights     = TerrainHeights.Build(_navMesh);
         _navRenderer = new NavMeshRenderer();
         _navRenderer.Build(gd, _navMesh, _heights);

@@ -189,7 +189,7 @@ P0 is client-side work that's useful even if server work starts later: it's the 
 
 `WorldScreen` sends intents to an in-process `WorldSim` and turns its events into text, sound and effects. Behaviour changes made on the way: the death XP penalty is applied once even when several monsters land killing blows in the same tick, and a kill makes every other player attacking that monster drop it as their target.
 
-**For P2, one deliberate offline behaviour that can't carry over:** the client only ticks the sim while no menu, dialog or inventory is open and the player is alive, so the world pauses like before. On the realm the world can't pause for one player, so P2 needs a decision on what happens to a player who has a menu open or is dead (monsters keep attacking? the player is invulnerable while in menus?).
+**For P2, one deliberate offline behaviour that can't carry over:** the client only ticks the sim while no menu, dialog or inventory is open and the player is alive, so the world pauses like before. On the realm the world can't pause for one player, **User decision (2026-11-28): only single player ever pauses, and only in menus. Multiplayer never pauses:** on the realm, menus, dialogs and the inventory don't stop the world or protect the player (monsters keep attacking), and a dead player's world goes on (the sim already ignores dead players as targets). The offline client keeps pausing its in-process sim while a menu is open.
 
 **P1 status (2026-11-28): done.** `Myria.Server.MonoRealm` (own repo, checked out as `../Myria.Server.MonoRealm/`) is an ASP.NET Core server with its own SQLite database:
 
@@ -201,6 +201,8 @@ P0 is client-side work that's useful even if server work starts later: it's the 
 | Auth directory | Auth v0.3 lists a realm only to Mono when its entry has `"Client": "mono"`; Mono asks for `/api/realms?client=mono` (MONO-006) |
 
 Client side (2026-11-28): joining a Mono realm opens `OnlineCharacterSelectScreen` (list, create through the realm, delete). Playing online is P2.
+
+**P2 status (2026-11-28): realm side done, client next.** Shared: the navmesh moved into Myria.Mono.Lib (`Data/world.json`, copied to every referencing project as `Content/world.json`, `WorldData.LoadNavMesh`), the world clock (`WorldClock`; night decides plains spawns, so online it's the realm's), stable monster ids (`SimMonster.Id`, `WorldSim.FindMonster`), and the game protocol (`Net/WorldProtocol.cs`: hub `/hubs/world`, intents, `WorldSnapshot`, flattened `NetEvent`s, kick reasons; `WorldMessages` builds them from the sim). Realm: `World/WorldHost` ticks one `WorldSim` at 20 Hz (never pauses), snapshots of the player's face at 10 Hz, events as they happen, the character JSON again after kills/deaths, saves every 60 s and on leaving (position in new `PosX`/`PosZ` columns); `World/WorldHub` takes the intents; one character per account in the world; status, online list, kick, bans, revocation, rename and delete now act on the live world. Online respawn uses the offline rule without waypoints (waypoint discovery and ground loot move to the realm in P4). Next: the client's online host (SignalR client, prediction for the own player, interpolation for monsters).
 
 ### Open questions
 

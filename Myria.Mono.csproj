@@ -46,10 +46,8 @@
     <InternalsVisibleTo Include="Myria.Mono.Tests" />
   </ItemGroup>
   <ItemGroup>
-    <!-- Raw data files loaded at runtime via File.ReadAllText — not processed by MGCB -->
-    <Content Include="Content\world.json">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
+    <!-- The world navmesh (Content/world.json) comes from Myria.Mono.Lib, which copies it into every
+         referencing project's output: the Mono realm runs the same world. -->
     <!-- Game data and its translations come straight from Myria.Lib.Core (v0.3, the same Lib
          Mono builds against), so code and data always match. Mono used to ship its own copies,
          which drifted: classes once lost attackRange, and by 2026-11-26 twelve files were stale. -->

@@ -15,7 +15,7 @@ public class WorldRoomDataTests
     [Fact]
     public void EveryNavmeshRoomIdExistsInTheShippedRoomData()
     {
-        var mesh = NavMeshLoader.Load(Path.Combine("Content", "world.json"));
+        var mesh = WorldData.LoadNavMesh();
         var faceRoomIds = mesh.Faces.Where(f => f.RoomId.HasValue).Select(f => f.RoomId!.Value).Distinct().ToList();
         Assert.NotEmpty(faceRoomIds);
 
@@ -28,7 +28,7 @@ public class WorldRoomDataTests
     {
         // WorldNpc.SpawnAll places room.NpcRefs; an NPC id in rooms.json without an npcs.json entry
         // would spawn a nameless NPC with no services.
-        var mesh = NavMeshLoader.Load(Path.Combine("Content", "world.json"));
+        var mesh = WorldData.LoadNavMesh();
         var rooms = mesh.Faces.Where(f => f.RoomId.HasValue).Select(f => RoomService.GetRoomById(f.RoomId!.Value))
                         .Where(r => r != null).Distinct();
         foreach (var room in rooms)

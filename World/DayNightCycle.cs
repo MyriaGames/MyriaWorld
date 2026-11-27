@@ -1,24 +1,26 @@
 using Microsoft.Xna.Framework;
+using Myria.Mono.Lib.Simulation;
 
 namespace Myria.Mono.World;
 
 /// <summary>
-/// Manages an in-game day/night cycle.
+/// The day/night visuals (overlay colour, HUD clock) over the world's <see cref="WorldClock"/>
+/// (Myria.Mono.Lib): offline the client advances it, online it follows the realm's.
 /// TimeOfDay is in [0, 1): 0.0 = midnight, 0.25 = dawn, 0.5 = noon, 0.75 = dusk.
-/// One full day lasts <see cref="SecondsPerDay"/> real seconds.
 /// </summary>
 public sealed class DayNightCycle
 {
-    public const float SecondsPerDay = 720f;  // 12 real minutes per game day
+    public const float SecondsPerDay = WorldClock.SecondsPerDay;
 
-    /// <summary>Fraction of the day elapsed — 0 = midnight, 0.5 = noon.</summary>
-    public float TimeOfDay { get; private set; } = 0.35f;  // start near morning
+    public WorldClock Clock { get; } = new();
 
-    /// <summary>True between dusk (0.78) and dawn (0.22) — outdoor areas become dangerous.</summary>
-    public bool IsNight => TimeOfDay < 0.22f || TimeOfDay > 0.78f;
+    /// <summary>Fraction of the day elapsed: 0 = midnight, 0.5 = noon.</summary>
+    public float TimeOfDay => Clock.TimeOfDay;
 
-    public void Update(float dt)
-        => TimeOfDay = (TimeOfDay + dt / SecondsPerDay) % 1f;
+    /// <summary>True between dusk (0.78) and dawn (0.22): outdoor areas become dangerous.</summary>
+    public bool IsNight => Clock.IsNight;
+
+    public void Update(float dt) => Clock.Advance(dt);
 
     /// <summary>
     /// Fullscreen RGBA overlay to draw over the 3D world (before the HUD).

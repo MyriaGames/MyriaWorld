@@ -37,10 +37,8 @@
     <Content Include="..\..\Data\locales\mono\*.json" LinkBase="Data\locales\mono\">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <!-- Mono's navmesh: its faces reference Lib room ids, checked against the shipped rooms. -->
-    <Content Include="..\..\Content\world.json" Link="Content\world.json">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
+    <!-- Mono's navmesh (Content/world.json) arrives through Myria.Mono.Lib, which copies it into
+         every referencing project's output. -->
     <!-- The real placeholder voice clips shipped for co1_first_day — lets a test confirm they're
          actually valid, loadable WAV files, not just that a missing path degrades safely. -->
     <Content Include="..\..\Data\voice\**\*.wav" LinkBase="Data\voice\">

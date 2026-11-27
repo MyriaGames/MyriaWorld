@@ -126,7 +126,7 @@ public class MonsterSpawnerTests
     {
         // Option A: the server spawns monsters in these clearings, the client draws them. Both
         // build the layout independently from the same navmesh, so it must come out identical.
-        var mesh = NavMeshLoader.Load(Path.Combine("Content", "world.json"));
+        var mesh = WorldData.LoadNavMesh();
         var a = SpawnZoneLayout.Build(mesh, _ => true);
         var b = SpawnZoneLayout.Build(mesh, _ => true);
 
