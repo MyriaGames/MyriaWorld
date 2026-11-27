@@ -191,7 +191,7 @@ P0 is client-side work that's useful even if server work starts later: it's the 
 
 **For P2, one deliberate offline behaviour that can't carry over:** the client only ticks the sim while no menu, dialog or inventory is open and the player is alive, so the world pauses like before. On the realm the world can't pause for one player, so P2 needs a decision on what happens to a player who has a menu open or is dead (monsters keep attacking? the player is invulnerable while in menus?).
 
-**P1 status (2026-11-27): realm side done, client screen next.** `Myria.Server.MonoRealm` (own repo, checked out as `../Myria.Server.MonoRealm/`) is an ASP.NET Core server with its own SQLite database:
+**P1 status (2026-11-28): done.** `Myria.Server.MonoRealm` (own repo, checked out as `../Myria.Server.MonoRealm/`) is an ASP.NET Core server with its own SQLite database:
 
 | Part | Contents |
 |---|---|
@@ -200,7 +200,7 @@ P0 is client-side work that's useful even if server work starts later: it's the 
 | Operator API | Same routes and shapes as the classic realm, because Auth calls them on every configured realm (delete, rename, revoke) and the admin site uses the rest |
 | Auth directory | Auth v0.3 lists a realm only to Mono when its entry has `"Client": "mono"`; Mono asks for `/api/realms?client=mono` (MONO-006) |
 
-Remaining for P1: the online character-list screen after joining a realm. Playing online is P2.
+Client side (2026-11-28): joining a Mono realm opens `OnlineCharacterSelectScreen` (list, create through the realm, delete). Playing online is P2.
 
 ### Open questions
 

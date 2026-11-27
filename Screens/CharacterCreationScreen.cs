@@ -10,9 +10,21 @@ using Myria.Mono.UI;
 
 namespace Myria.Mono.Screens;
 
-/// <summary>SC1 — Race + class + name picker for a brand-new local character.</summary>
+/// <summary>
+/// SC1: race, class and name picker for a new character. Offline it builds and saves the character
+/// locally; online (SV5, from <see cref="OnlineCharacterSelectScreen"/>) it only sends name, race and
+/// class to the joined Mono realm, which builds the character with the same rules, and goes back
+/// to the list when the realm accepts it.
+/// </summary>
 public class CharacterCreationScreen : Screen
 {
+    private readonly bool _online;
+    private Task<RealmCallResult>? _createTask;
+    private string? _creatingName;
+
+    /// <param name="online">Create the character on the joined Mono realm instead of locally.</param>
+    public CharacterCreationScreen(bool online = false) => _online = online;
+
     // ── Layout constants ──────────────────────────────────────────────────────
     private int _sw, _sh;
 
@@ -90,6 +102,15 @@ public class CharacterCreationScreen : Screen
     {
         var kb = Keyboard.GetState();
         var ms = Mouse.GetState();
+
+        // Waiting for the realm: no input until it answers.
+        if (_createTask is not null)
+        {
+            if (_createTask.IsCompleted) OnRealmCreated(_createTask.GetAwaiter().GetResult());
+            _prevMouse = ms;
+            _prevKb    = kb;
+            return;
+        }
 
         if (WasKeyJustPressed(kb, Keys.Escape))
         {
@@ -348,8 +369,15 @@ public class CharacterCreationScreen : Screen
             }
         }
 
-        // Error message
-        if (_error.Length > 0)
+        // Error message, or the realm request in flight
+        if (_creatingName is not null)
+        {
+            string wait = LF("mono.online.creating", _creatingName);
+            var wSz = Assets.FontSmall.MeasureString(Assets.SafeString(wait));
+            Gfx.Text(sb, Assets.FontSmall, wait,
+                new Vector2(cx + (cw - wSz.X) / 2f, _py + PanH - 80), Theme.GoldSoft);
+        }
+        else if (_error.Length > 0)
         {
             var eSz = Assets.FontSmall.MeasureString(_error);
             Gfx.Text(sb, Assets.FontSmall, _error,
@@ -359,7 +387,8 @@ public class CharacterCreationScreen : Screen
 
         // Create button
         var btn = CreateButtonRect();
-        bool canCreate = _nameBox.Text.Trim().Length > 0
+        bool canCreate = _createTask is null
+                      && _nameBox.Text.Trim().Length > 0
                       && _selectedRace.Length > 0
                       && _selectedClass.Length > 0
                       && !IsForbidden(_selectedRace, _selectedClass);
@@ -407,6 +436,14 @@ public class CharacterCreationScreen : Screen
             _error = LF("mono.create.err.restricted", _selectedClass, _selectedRace);
             return;
         }
+        if (_online)
+        {
+            // The realm checks everything again (and whether the name is free realm-wide).
+            _error        = "";
+            _creatingName = name;
+            _createTask   = ServerApiService.CreateCharacterAsync(name, _selectedRace, _selectedClass);
+            return;
+        }
         if (LocalSaveService.NameExists(name))
         {
             _error = LF("mono.create.err.name_exists", name);
@@ -419,6 +456,33 @@ public class CharacterCreationScreen : Screen
 
         // LoadingScreen will load full game data, update skills, then save the character
         ScreenManager.Instance.Navigate(new LoadingScreen(character, saveOnLoad: true));
+    }
+
+    private void OnRealmCreated(RealmCallResult result)
+    {
+        string name = _creatingName ?? "";
+        _createTask   = null;
+        _creatingName = null;
+
+        switch (result)
+        {
+            case RealmCallResult.Success:
+                // ServerApiService already added it to Characters; the list selects it.
+                ScreenManager.Instance.GoBack();
+                break;
+            case RealmCallResult.Unauthorized:
+                string realm = ServerApiService.CurrentRealm?.Name ?? "";
+                ServerApiService.Logout();
+                ScreenManager.Instance.NavigateReplace(
+                    new LoginScreen(isLogin: true, notice: LF("mono.realm.unauthorized", realm)));
+                break;
+            default:
+                string key = RealmCharacterMessages.CreateErrorKey(result, ServerApiService.LastErrorCode);
+                _error = key == "mono.online.err.server" && ServerApiService.LastError is { } detail
+                    ? $"{LF(key, name)} {detail}"
+                    : LF(key, name);
+                break;
+        }
     }
 
     private bool WasKeyJustPressed(KeyboardState cur, Keys key)

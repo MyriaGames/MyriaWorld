@@ -10,8 +10,7 @@ namespace Myria.Mono.Screens;
 /// SV3 — lists the auth server's realms with live online/population status (mirrors Wpf's
 /// Page_LobbySelection) and joins the chosen one via <see cref="ServerApiService.JoinRealmAsync"/>.
 /// Requests run as Tasks polled from <see cref="Update"/>, like <see cref="LoginScreen"/>.
-/// On success it returns to the main menu, which shows the joined realm; the online character
-/// list itself is SV5.
+/// On success it moves on to that realm's characters (<see cref="OnlineCharacterSelectScreen"/>, SV5).
 /// </summary>
 public class RealmSelectScreen : Screen
 {
@@ -153,7 +152,8 @@ public class RealmSelectScreen : Screen
                 SettingsService.Current.LastRealmId = realm.Id;
                 try { SettingsService.Save(); }
                 catch (Exception ex) { CrashLogService.Write("RealmSelectScreen: saving settings", ex); }
-                ScreenManager.Instance.GoBack();
+                // SV5: straight on to the realm's characters; Back there returns to the main menu.
+                ScreenManager.Instance.NavigateReplace(new OnlineCharacterSelectScreen());
                 break;
 
             case RealmJoinResult.Unauthorized:
