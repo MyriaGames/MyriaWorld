@@ -17,6 +17,22 @@ public enum RealmJoinResult
     ServerError,
 }
 
+/// <summary>One character in the Mono realm's character list.</summary>
+public sealed record RealmCharacter(string Name, string Race, string Class, int Level);
+
+public enum RealmCallResult
+{
+    Success,
+    /// <summary>The realm refused the request; <see cref="ServerApiService.LastErrorCode"/> says why.</summary>
+    Refused,
+    NotFound,
+    /// <summary>Token rejected, or no realm joined.</summary>
+    Unauthorized,
+    /// <summary>Account or character banned on this realm.</summary>
+    Banned,
+    ServerError,
+}
+
 /// <summary>One entry of the auth server's realm directory plus that realm's own live status.</summary>
 public sealed record RealmInfo(string Id, string Name, string Url, bool IsOnline, int PlayerCount)
 {
@@ -77,8 +93,14 @@ public static class ServerApiService
 
     /// <summary>SV3 — the realm joined via <see cref="JoinRealmAsync"/>; null until then and after logout.</summary>
     public static RealmInfo? CurrentRealm { get; private set; }
-    /// <summary>The account's character names on <see cref="CurrentRealm"/>, as of joining it.</summary>
-    public static IReadOnlyList<string> CharacterNames { get; private set; } = [];
+    /// <summary>The account's characters on <see cref="CurrentRealm"/>: fetched on joining, kept
+    /// current by <see cref="CreateCharacterAsync"/>/<see cref="DeleteCharacterAsync"/>.</summary>
+    public static IReadOnlyList<RealmCharacter> Characters { get; private set; } = [];
+    public static IReadOnlyList<string> CharacterNames => Characters.Select(c => c.Name).ToList();
+
+    /// <summary>The Mono realm's machine-readable refusal code from the last failed call
+    /// (e.g. <c>name_taken</c>, <c>too_many</c>, <c>CharacterBanned</c>), or null.</summary>
+    public static string? LastErrorCode { get; private set; }
 
     private static readonly TimeSpan RealmStatusTimeout = TimeSpan.FromSeconds(3);
 
@@ -180,7 +202,8 @@ public static class ServerApiService
         List<RealmDto> directory;
         try
         {
-            using var resp = await _http.GetAsync($"{AuthBaseUrl}/api/realms").ConfigureAwait(false);
+            // Mono realms only (Auth v0.3, MONO-006): WPF/Console realms run a different ruleset.
+            using var resp = await _http.GetAsync($"{AuthBaseUrl}/api/realms?client=mono").ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
             {
                 LastError = $"HTTP {(int)resp.StatusCode} {resp.ReasonPhrase}";
@@ -245,8 +268,8 @@ public static class ServerApiService
                 return RealmJoinResult.ServerError;
             }
 
-            var names = await resp.Content.ReadFromJsonAsync<List<string>>(_jsonOpts).ConfigureAwait(false) ?? [];
-            CharacterNames = names.Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
+            var list = await resp.Content.ReadFromJsonAsync<List<RealmCharacter>>(_jsonOpts).ConfigureAwait(false) ?? [];
+            Characters = list.Where(c => !string.IsNullOrWhiteSpace(c.Name)).ToList();
             CurrentRealm = realm;
             return RealmJoinResult.Success;
         }
@@ -352,7 +375,91 @@ public static class ServerApiService
         LastUsername = token is null ? null : username;
         // A realm session belongs to the token it was joined with.
         CurrentRealm = null;
-        CharacterNames = [];
+        Characters = [];
+    }
+
+    // ── Characters on the joined Mono realm (P1) ──────────────────────────────
+
+    /// <summary>
+    /// Asks the realm to create a character. Only name, race and class are sent: the realm builds it
+    /// with the same rules as offline creation (Myria.Mono.Lib's CharacterCreation). On a refusal,
+    /// <see cref="LastErrorCode"/> says why (<c>name_invalid</c>, <c>name_too_long</c>,
+    /// <c>race_invalid</c>, <c>class_invalid</c>, <c>name_taken</c>, <c>too_many</c>).
+    /// </summary>
+    public static async Task<RealmCallResult> CreateCharacterAsync(string name, string race, string cls)
+    {
+        var (result, resp) = await SendToRealmAsync(HttpMethod.Post, "/api/characters",
+            JsonContent.Create(new { name, race, @class = cls })).ConfigureAwait(false);
+        using (resp)
+        {
+            if (result != RealmCallResult.Success) return result;
+            var created = await resp!.Content.ReadFromJsonAsync<RealmCharacter>(_jsonOpts).ConfigureAwait(false);
+            if (created is not null)
+                Characters = [.. Characters, created];
+            return RealmCallResult.Success;
+        }
+    }
+
+    public static async Task<RealmCallResult> DeleteCharacterAsync(string name)
+    {
+        var (result, resp) = await SendToRealmAsync(HttpMethod.Delete, $"/api/characters/{Uri.EscapeDataString(name)}")
+            .ConfigureAwait(false);
+        resp?.Dispose();
+        if (result == RealmCallResult.Success)
+            Characters = Characters.Where(c => !c.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).ToList();
+        return result;
+    }
+
+    /// <summary>The character in Myria.Lib's save format (read it with Myria.Mono.Lib's
+    /// <c>CharacterJson.Deserialize</c> once game data is loaded), or null on failure.</summary>
+    public static async Task<string?> LoadCharacterJsonAsync(string name)
+    {
+        var (result, resp) = await SendToRealmAsync(HttpMethod.Get, $"/api/characters/{Uri.EscapeDataString(name)}")
+            .ConfigureAwait(false);
+        using (resp)
+            return result == RealmCallResult.Success
+                ? await resp!.Content.ReadAsStringAsync().ConfigureAwait(false)
+                : null;
+    }
+
+    /// <summary>An authenticated call to <see cref="CurrentRealm"/>. On success the response is
+    /// returned (caller disposes); otherwise <see cref="LastError"/>/<see cref="LastErrorCode"/> are set.</summary>
+    private static async Task<(RealmCallResult, HttpResponseMessage?)> SendToRealmAsync(
+        HttpMethod method, string path, HttpContent? content = null)
+    {
+        LastError = null;
+        LastErrorCode = null;
+        if (Token is null || CurrentRealm is null) { LastError = "Not connected to a realm."; return (RealmCallResult.Unauthorized, null); }
+        if (!IsSafeForToken(CurrentRealm.Url)) return (RealmCallResult.Unauthorized, null);
+
+        try
+        {
+            using var req = new HttpRequestMessage(method, CurrentRealm.Url + path) { Content = content };
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+            var resp = await _http.SendAsync(req).ConfigureAwait(false);
+            if (resp.IsSuccessStatusCode) return (RealmCallResult.Success, resp);
+
+            using (resp)
+            {
+                var (code, message) = await ReadErrorAsync(resp).ConfigureAwait(false);
+                LastErrorCode = code;
+                LastError = message ?? $"HTTP {(int)resp.StatusCode} {resp.ReasonPhrase}";
+                return (resp.StatusCode switch
+                {
+                    HttpStatusCode.BadRequest   => RealmCallResult.Refused,
+                    HttpStatusCode.Conflict     => RealmCallResult.Refused,
+                    HttpStatusCode.NotFound     => RealmCallResult.NotFound,
+                    HttpStatusCode.Unauthorized => RealmCallResult.Unauthorized,
+                    HttpStatusCode.Forbidden    => RealmCallResult.Banned,
+                    _                           => RealmCallResult.ServerError,
+                }, null);
+            }
+        }
+        catch (Exception ex)
+        {
+            LastError = ex is TaskCanceledException ? "The realm did not respond in time." : ex.Message;
+            return (RealmCallResult.ServerError, null);
+        }
     }
 
     private sealed record AuthResponse(string Token, string Username, DateTime ExpiresAt);

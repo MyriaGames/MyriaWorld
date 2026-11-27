@@ -220,6 +220,7 @@
   "mono.create.create_button": "Charakter erstellen",
   "mono.create.err.name_required": "Gib einen Namen ein.",
   "mono.create.err.name_too_long": "Name zu lang (max. 18).",
+  "mono.create.err.name_invalid": "Nur Buchstaben, Ziffern, _ und - erlaubt.",
   "mono.create.err.select_race": "Wähle ein Volk.",
   "mono.create.err.select_class": "Wähle eine Klasse.",
   "mono.create.err.restricted": "{0} ist für {1} gesperrt.",

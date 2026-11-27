@@ -191,8 +191,19 @@ P0 is client-side work that's useful even if server work starts later: it's the 
 
 **For P2, one deliberate offline behaviour that can't carry over:** the client only ticks the sim while no menu, dialog or inventory is open and the player is alive, so the world pauses like before. On the realm the world can't pause for one player, so P2 needs a decision on what happens to a player who has a menu open or is dead (monsters keep attacking? the player is invulnerable while in menus?).
 
+**P1 status (2026-11-27): realm side done, client screen next.** `Myria.Server.MonoRealm` (own repo, checked out as `../Myria.Server.MonoRealm/`) is an ASP.NET Core server with its own SQLite database:
+
+| Part | Contents |
+|---|---|
+| Auth | The Auth server's JWTs (shared key, no call back), session revocation after password changes, account and character bans |
+| Characters | `GET/POST /api/characters`, `GET/DELETE /api/characters/{name}`. The client sends only name, race and class; the realm builds the character with `Myria.Mono.Lib`'s `CharacterCreation`, the same code the offline creation screen now uses. Stored whole as Lib-format JSON (`CharacterJson` → Lib's `CharacterService.Serialize/DeserializeCharacter`, MONO-007) |
+| Operator API | Same routes and shapes as the classic realm, because Auth calls them on every configured realm (delete, rename, revoke) and the admin site uses the rest |
+| Auth directory | Auth v0.3 lists a realm only to Mono when its entry has `"Client": "mono"`; Mono asks for `/api/realms?client=mono` (MONO-006) |
+
+Remaining for P1: the online character-list screen after joining a realm. Playing online is P2.
+
 ### Open questions
 
-1. ~~Where do the shared simulation and the Mono realm server live?~~ **Answered (2026-11-27):** two repos next to Myria.Lib. **Myria.Mono.Lib** (GitHub `MyriaMonoLib`) is the shared simulation library, used by the client and the server, the way Myria.Lib is shared. **Myria.MonoRealm** (GitHub `MyriaMonoRealm`) holds only the realm server, `Myria.Server.MonoRealm`.
+1. ~~Where do the shared simulation and the Mono realm server live?~~ **Answered (2026-11-27):** two repos next to Myria.Lib. **Myria.Mono.Lib** (GitHub `MyriaMonoLib`) is the shared simulation library, used by the client and the server, the way Myria.Lib is shared. **Myria.Server.MonoRealm** (GitHub `MyriaMonoRealm`, local folder named like the classic realm's) holds only the realm server.
 2. ~~Who builds the server?~~ **Answered:** the Mono session. The one Auth change (realm directory per client, so Mono lists only Mono realms) is v0.3 work for the v0.3 session (agent notes MONO-006); live v0.2 Auth stays unchanged.
 3. Tick rate and snapshot rate. Proposal: 20 Hz simulation, 10–20 Hz snapshots, tuned in P2.

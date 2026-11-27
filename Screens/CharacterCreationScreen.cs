@@ -4,6 +4,7 @@ using Microsoft.Xna.Framework.Input;
 using Myria.Lib.Core.Entities;
 using Myria.Lib.Core.Entities.Characters;
 using Myria.Lib.Core.Systems.Enums;
+using Myria.Mono.Lib.Characters;
 using Myria.Mono.Services;
 using Myria.Mono.UI;
 
@@ -377,11 +378,7 @@ public class CharacterCreationScreen : Screen
     private Rectangle CreateButtonRect() =>
         new(_px + Col3X + 10, _py + PanH - 64, Col3W - 20, 50);
 
-    private bool IsForbidden(string race, string cls)
-    {
-        if (!RaceProfile.All.TryGetValue(race, out var rp)) return false;
-        return rp.ForbiddenClasses.Contains(cls);
-    }
+    private static bool IsForbidden(string race, string cls) => CharacterCreation.IsForbiddenFor(race, cls);
 
     private static string DisplayClass(string cls) => cls switch
     {
@@ -396,8 +393,13 @@ public class CharacterCreationScreen : Screen
     {
         string name = _nameBox.Text.Trim();
 
-        if (name.Length == 0)       { _error = L("mono.create.err.name_required"); return; }
-        if (name.Length > 18)       { _error = L("mono.create.err.name_too_long"); return; }
+        // Same rules as the Mono realm (Myria.Mono.Lib's CharacterCreation).
+        switch (CharacterCreation.CheckName(name))
+        {
+            case CharacterCreation.NameProblem.Empty:             _error = L("mono.create.err.name_required"); return;
+            case CharacterCreation.NameProblem.TooLong:           _error = L("mono.create.err.name_too_long"); return;
+            case CharacterCreation.NameProblem.InvalidCharacters: _error = L("mono.create.err.name_invalid");  return;
+        }
         if (_selectedRace.Length == 0)  { _error = L("mono.create.err.select_race");  return; }
         if (_selectedClass.Length == 0) { _error = L("mono.create.err.select_class"); return; }
         if (IsForbidden(_selectedRace, _selectedClass))
@@ -411,27 +413,9 @@ public class CharacterCreationScreen : Screen
             return;
         }
 
-        // Build the starter character
-        var rp = RaceProfile.All[_selectedRace];
-        var stats = new Stats
-        {
-            Strength     = 10 + rp.BaseStatBonus.GetValueOrDefault("STR"),
-            Dexterity    = 10 + rp.BaseStatBonus.GetValueOrDefault("DEX"),
-            Endurance    = 10 + rp.BaseStatBonus.GetValueOrDefault("END"),
-            Intelligence = 10 + rp.BaseStatBonus.GetValueOrDefault("INT"),
-            Spirit       = 10 + rp.BaseStatBonus.GetValueOrDefault("SPR"),
-            BaseHealth   = 100 + rp.BaseHpBonus,
-            BaseMana     = 30  + rp.BaseManaBonus,
-        };
-        var character = new Character(name, stats)
-        {
-            Race          = _selectedRace,
-            Class         = _selectedClass,
-            Level         = 1,
-            RaceSelected  = true,
-        };
-        character.CurrentHealth = character.MaxHealth > 0 ? character.MaxHealth : stats.BaseHealth;
-        character.CurrentMana   = character.MaxMana   > 0 ? character.MaxMana   : stats.BaseMana;
+        // The starter character, built exactly as the Mono realm builds it. Only races and classes
+        // are loaded here, so it gets its skills when LoadingScreen has loaded the rest.
+        var character = CharacterCreation.CreateNew(name, _selectedRace, _selectedClass);
 
         // LoadingScreen will load full game data, update skills, then save the character
         ScreenManager.Instance.Navigate(new LoadingScreen(character, saveOnLoad: true));

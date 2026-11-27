@@ -181,7 +181,7 @@ public class ServerApiServiceTests : IDisposable
     public async Task GetRealms_MergesDirectoryWithEachRealmsStatus()
     {
         await LogInAsync();
-        _handler.Route("https://auth.example/api/realms", HttpStatusCode.OK, RealmDirectory);
+        _handler.Route("https://auth.example/api/realms?client=mono", HttpStatusCode.OK, RealmDirectory);
         _handler.Route("https://luria.example/api/status", HttpStatusCode.OK, """{"playerCount":42}""");
         _handler.Route("https://xervur.example/api/status", HttpStatusCode.OK, """{"playerCount":0}""");
         _handler.Route("https://dead.example/api/status", new HttpRequestException("refused"));
@@ -211,11 +211,11 @@ public class ServerApiServiceTests : IDisposable
     [Fact]
     public async Task GetRealms_DirectoryFailure_ReturnsNullNotEmpty()
     {
-        _handler.Route("https://auth.example/api/realms", HttpStatusCode.InternalServerError, "");
+        _handler.Route("https://auth.example/api/realms?client=mono", HttpStatusCode.InternalServerError, "");
         Assert.Null(await ServerApiService.GetRealmsAsync());
         Assert.StartsWith("HTTP 500", ServerApiService.LastError);
 
-        _handler.Route("https://auth.example/api/realms", new HttpRequestException("No such host is known."));
+        _handler.Route("https://auth.example/api/realms?client=mono", new HttpRequestException("No such host is known."));
         Assert.Null(await ServerApiService.GetRealmsAsync());
         Assert.Equal("No such host is known.", ServerApiService.LastError);
     }
@@ -223,7 +223,7 @@ public class ServerApiServiceTests : IDisposable
     [Fact]
     public async Task GetRealms_EmptyDirectory_IsEmptyList()
     {
-        _handler.Route("https://auth.example/api/realms", HttpStatusCode.OK, "[]");
+        _handler.Route("https://auth.example/api/realms?client=mono", HttpStatusCode.OK, "[]");
         Assert.Empty((await ServerApiService.GetRealmsAsync())!);
     }
 
@@ -251,7 +251,7 @@ public class ServerApiServiceTests : IDisposable
     public async Task JoinRealm_Success_SendsTokenToThatRealmOnly_AndStoresCharacters()
     {
         await LogInAsync();
-        _handler.Route("https://luria.example/api/characters", HttpStatusCode.OK, """["Aria","Borin"]""");
+        _handler.Route("https://luria.example/api/characters", HttpStatusCode.OK, """[{"name":"Aria","race":"Elf","class":"Archer","level":3},{"name":"Borin","race":"Rotuka","class":"Knight","level":1}]""");
         var luria = new RealmInfo("luria", "Luria", "https://luria.example", true, 3);
 
         Assert.Equal(RealmJoinResult.Success, await ServerApiService.JoinRealmAsync(luria));
@@ -284,7 +284,7 @@ public class ServerApiServiceTests : IDisposable
     {
         await LogInAsync();
         var luria = new RealmInfo("luria", "Luria", "https://luria.example", true, 3);
-        _handler.Route("https://luria.example/api/characters", HttpStatusCode.OK, """["Aria"]""");
+        _handler.Route("https://luria.example/api/characters", HttpStatusCode.OK, """[{"name":"Aria","race":"Elf","class":"Archer","level":3}]""");
         await ServerApiService.JoinRealmAsync(luria);
 
         _handler.Route("https://xervur.example/api/characters", status, "");
@@ -304,12 +304,96 @@ public class ServerApiServiceTests : IDisposable
     public async Task LoggingOutOrInAgain_ForgetsTheJoinedRealm()
     {
         await LogInAsync();
-        _handler.Route("https://luria.example/api/characters", HttpStatusCode.OK, """["Aria"]""");
+        _handler.Route("https://luria.example/api/characters", HttpStatusCode.OK, """[{"name":"Aria","race":"Elf","class":"Archer","level":3}]""");
         await ServerApiService.JoinRealmAsync(new RealmInfo("luria", "Luria", "https://luria.example", true, 3));
 
         await LogInAsync();
         Assert.Null(ServerApiService.CurrentRealm);
         Assert.Empty(ServerApiService.CharacterNames);
+    }
+
+    [Fact]
+    public async Task JoinRealm_KeepsTheCharacterSummaries()
+    {
+        await JoinLuriaAsync();
+        Assert.Equal([new RealmCharacter("Aria", "Elf", "Archer", 3)], ServerApiService.Characters);
+    }
+
+    // ── Characters on the joined Mono realm (P1) ──────────────────────────────
+
+    [Fact]
+    public async Task CreateCharacter_SendsOnlyNameRaceClass_AndAddsItToTheList()
+    {
+        await JoinLuriaAsync();
+        _handler.Route("https://luria.example/api/characters", HttpStatusCode.Created,
+            """{"name":"Borin","race":"Rotuka","class":"Knight","level":1}""");
+
+        Assert.Equal(RealmCallResult.Success, await ServerApiService.CreateCharacterAsync("Borin", "Rotuka", "Knight"));
+
+        var req = _handler.Requests.Last();
+        Assert.Equal(HttpMethod.Post, req.Method);
+        Assert.Equal("Bearer jwt-123", req.Authorization);
+        using var body = JsonDocument.Parse(req.Body);
+        Assert.Equal(["name", "race", "class"], body.RootElement.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(["Aria", "Borin"], ServerApiService.CharacterNames);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Conflict, """{"code":"name_taken","message":"That character name is already taken."}""",
+        RealmCallResult.Refused, "name_taken")]
+    [InlineData(HttpStatusCode.BadRequest, """{"code":"class_invalid","message":"nope"}""", RealmCallResult.Refused, "class_invalid")]
+    [InlineData(HttpStatusCode.Forbidden, """{"code":"AccountBanned","message":"banned"}""", RealmCallResult.Banned, "AccountBanned")]
+    [InlineData(HttpStatusCode.InternalServerError, "", RealmCallResult.ServerError, null)]
+    public async Task CreateCharacter_Refused_ReportsTheRealmsCode(HttpStatusCode status, string body,
+        RealmCallResult expected, string? code)
+    {
+        await JoinLuriaAsync();
+        _handler.Route("https://luria.example/api/characters", status, body);
+
+        Assert.Equal(expected, await ServerApiService.CreateCharacterAsync("Aria", "Elf", "Archer"));
+        Assert.Equal(code, ServerApiService.LastErrorCode);
+        Assert.NotNull(ServerApiService.LastError);
+        Assert.Equal(["Aria"], ServerApiService.CharacterNames);
+    }
+
+    [Fact]
+    public async Task DeleteCharacter_RemovesItFromTheList()
+    {
+        await JoinLuriaAsync();
+        _handler.Route("https://luria.example/api/characters/Aria", HttpStatusCode.NoContent, "");
+
+        Assert.Equal(RealmCallResult.Success, await ServerApiService.DeleteCharacterAsync("Aria"));
+        Assert.Equal(HttpMethod.Delete, _handler.Requests.Last().Method);
+        Assert.Empty(ServerApiService.Characters);
+    }
+
+    [Fact]
+    public async Task LoadCharacterJson_ReturnsTheRealmsDocument_OrNull()
+    {
+        await JoinLuriaAsync();
+        _handler.Route("https://luria.example/api/characters/Aria", HttpStatusCode.OK, """{"Name":"Aria"}""");
+        Assert.Equal("""{"Name":"Aria"}""", await ServerApiService.LoadCharacterJsonAsync("Aria"));
+
+        _handler.Route("https://luria.example/api/characters/Aria", HttpStatusCode.NotFound, "");
+        Assert.Null(await ServerApiService.LoadCharacterJsonAsync("Aria"));
+    }
+
+    [Fact]
+    public async Task CharacterCalls_WithoutAJoinedRealm_SendNothing()
+    {
+        await LogInAsync();
+        int before = _handler.Requests.Count;
+        Assert.Equal(RealmCallResult.Unauthorized, await ServerApiService.CreateCharacterAsync("Aria", "Elf", "Archer"));
+        Assert.Equal(before, _handler.Requests.Count);
+    }
+
+    private async Task JoinLuriaAsync()
+    {
+        await LogInAsync();
+        _handler.Route("https://luria.example/api/characters", HttpStatusCode.OK,
+            """[{"name":"Aria","race":"Elf","class":"Archer","level":3}]""");
+        Assert.Equal(RealmJoinResult.Success,
+            await ServerApiService.JoinRealmAsync(new RealmInfo("luria", "Luria", "https://luria.example", true, 3)));
     }
 
     private async Task LogInAsync()
