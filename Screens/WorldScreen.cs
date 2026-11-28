@@ -413,7 +413,11 @@ public class WorldScreen : Screen
     /// <summary>Advances the world (in-process or mirrored) and presents what happened.</summary>
     private void StepWorld(float dt)
     {
-        if (_host.Clock is { } clock) _dayNight.Clock.Set(clock.TimeOfDay);   // online: the realm's time
+        // Online the realm's time; offline the clock runs here (and so pauses with the world in
+        // menus). Night decides which plains spawn monsters, so it must move.
+        if (_host.Clock is { } clock) _dayNight.Clock.Set(clock.TimeOfDay);
+        else _dayNight.Update(dt);
+        _weather.Update(dt, _sw, _sh);   // visual only, local in both modes (not shared online yet)
         var posBefore = _simPlayer.Position;
         _host.Tick(dt);
         ApplySimEvents();
@@ -1595,11 +1599,23 @@ public class WorldScreen : Screen
         int mapY = 14;
         _minimapRenderer.Draw(sb, mapX, mapY, _pos, _worldNpcs);
 
-        // ── Target panel (top-right) ──────────────────────────────────────────
+        // Clock under the minimap: time of day (the realm's online), night, and the weather.
+        string weather = WeatherName(_weather.Current);
+        string timeStr = (_dayNight.IsNight ? L("mono.world.night_tag") + " " : "")
+                       + _dayNight.FormatTime()
+                       + (weather.Length > 0 ? $"  {weather}" : "");
+        var   timeSz  = Assets.FontSmall.MeasureString(Assets.SafeString(timeStr));
+        int   timeX   = _sw - (int)timeSz.X - 14;
+        int   timeY   = mapY + MinimapRenderer.Size + 6;
+        Color timeCol = _dayNight.IsNight ? new Color(140, 160, 220) : new Color(220, 200, 120);
+        Gfx.Rect(sb, timeX - 6, timeY - 2, (int)timeSz.X + 12, (int)timeSz.Y + 4, new Color(0, 0, 0, 130));
+        Gfx.Text(sb, Assets.FontSmall, timeStr, new Vector2(timeX, timeY), timeCol);
+
+        // ── Target panel (top-right, below the clock) ─────────────────────────
         if (_target != null)
         {
             const int panelW = 220, panelH = 58;
-            int px = _sw - panelW - 14, py = mapY + MinimapRenderer.Size + 8;
+            int px = _sw - panelW - 14, py = timeY + (int)timeSz.Y + 8;
             Gfx.Rect(sb, px, py, panelW, panelH, Theme.PanelBg);
             Gfx.Border(sb, new Rectangle(px, py, panelW, panelH),
                 _target.IsAlive ? Theme.Gold * 0.7f : Theme.Gold * 0.3f);
@@ -2899,6 +2915,17 @@ public class WorldScreen : Screen
     }
 
     private static string L(string key) => WorldDataService.Localize(key);
+
+    /// <summary>The weather for the HUD clock; clear weather shows nothing.</summary>
+    private static string WeatherName(WeatherType w) => w switch
+    {
+        WeatherType.Cloudy    => L("mono.weather.cloudy"),
+        WeatherType.LightRain => L("mono.weather.rain"),
+        WeatherType.HeavyRain => L("mono.weather.heavy_rain"),
+        WeatherType.Fog       => L("mono.weather.fog"),
+        WeatherType.Storm     => L("mono.weather.storm"),
+        _                     => "",
+    };
     private static string LF(string key, params object[] args) => WorldDataService.LocalizeFormat(key, args);
 
     private static string ServiceLabel(string svc)
