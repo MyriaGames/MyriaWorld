@@ -132,8 +132,6 @@ public class WorldScreen : Screen
     private WorldMonster? _lastClickedMonster;
 
     // ── Loot drops ────────────────────────────────────────────────────────────
-    private readonly List<WorldLootDrop> _lootDrops = new();
-    private const float PickupRange = 3f;
 
     // Minimap
     private MinimapRenderer _minimapRenderer = null!;
@@ -285,10 +283,10 @@ public class WorldScreen : Screen
             _actions = new LocalGameActions(_player, () => _currentRoom?.Id, IsNpcInRange,
                 isInCombat: () => _monsters.Any(m => m.State == MonsterAiState.Aggroed));
 
-        // Offline progress (local file). Online the realm keeps position and waypoints; the map's
-        // visited faces aren't kept there yet, so an online session starts with a fresh map.
-        var progress = Online
-            ? new Myria.Mono.Services.WorldProgressService.Progress(new(), new())
+        // Offline progress (local file). Online the realm keeps position, waypoints and the map's
+        // explored faces (sent with the entry answer).
+        var progress = _online is { } entered
+            ? new Myria.Mono.Services.WorldProgressService.Progress(new(), entered.Entered.VisitedFaces ?? new())
             : Myria.Mono.Services.WorldProgressService.Load(_player.Name);
         foreach (int face in progress.VisitedFaces) _visitedFaces.Add(face);
         _minimapRenderer = new MinimapRenderer();
@@ -1036,10 +1034,10 @@ public class WorldScreen : Screen
                     AudioService.Play(Sfx.SkillCast, 0.55f);
                     break;
                 case MonsterKilledEvent k:
-                    PresentKill(ViewOf(k.Monster), KillSummary.From(k.Reward), k.Reward.Dropped);
+                    PresentKill(KillSummary.From(k.Reward));
                     break;
                 case RemoteKillEvent rk:
-                    PresentKill(ViewOf(rk.Monster), rk.Summary, dropped: null);
+                    PresentKill(rk.Summary);
                     break;
                 case WaypointDiscoveredEvent wd:
                     ShowQuestMsg(LF("mono.world.waypoint_discovered", wd.Waypoint.Name), new Color(100, 180, 255));
@@ -1321,10 +1319,9 @@ public class WorldScreen : Screen
     }
 
     // GM1/GM3/GM6: presents a kill. The sim already paid the rewards (Myria.Mono.Lib's KillRewards;
-    // the realm online): XP, quest kill progress and loot. Offline, items that didn't fit a full
-    // inventory lie at the kill site (<paramref name="dropped"/>), picked up later with Interact.
-    // Online there's no ground loot yet (P4): the realm keeps nothing that didn't fit.
-    private void PresentKill(WorldMonster m, KillSummary kill, IReadOnlyList<Item>? dropped)
+    // the realm online): XP, quest kill progress and loot. Items that didn't fit a full inventory
+    // lie at the kill site (the sim's, the realm's online), picked up later with Interact.
+    private void PresentKill(KillSummary kill)
     {
         // No XP: you fell in the fight and the others finished it (P3; quests still count).
         AddFloatText(kill.Xp > 0 ? LF("mono.world.defeated", kill.Xp) : L("mono.world.defeated_fallen"), Theme.GoldSoft);
@@ -1334,56 +1331,25 @@ public class WorldScreen : Screen
         if (kill.Loot.Count > 0)
             AddFloatText(string.Join(", ", kill.Loot.Select(l => l.Count > 1 ? $"+{l.Count} {l.Name}" : $"+{l.Name}")),
                          new Color(170, 210, 120));
-        if (dropped is { Count: > 0 })
-        {
-            _lootDrops.Add(new WorldLootDrop(m.Position, dropped.ToList(), gold: 0));
+        if (kill.DroppedCount > 0)
             AddFloatText(L("mono.world.loot_dropped"), Theme.Error);
-        }
-        else if (dropped is null && kill.DroppedCount > 0)
-            AddFloatText(L("mono.world.loot_lost_online"), Theme.Error);
     }
 
+    /// <summary>Interact near your loot: the sim (the realm online) picks up what fits.</summary>
     private void TryPickupNearbyLoot()
     {
-        bool any = false, full = false;
-        for (int i = _lootDrops.Count - 1; i >= 0; i--)
+        _runner.Run(_host.PickUpLootAsync(), r =>
         {
-            var drop = _lootDrops[i];
-            float dist = Vector3.Distance(
-                new Vector3(_pos.X, 0f, _pos.Z),
-                new Vector3(drop.Position.X, 0f, drop.Position.Z));
-            if (dist > PickupRange) continue;
-
-            if (drop.Gold > 0)
-            {
-                _player.Money.TryAdd(drop.Gold);
-                ShowInfo(LF("mono.world.gold_gain", drop.Gold), new Color(220, 185, 60));
-                drop.TakeGold();
-            }
-
-            foreach (var item in drop.Items.ToList())
-            {
-                string name = WorldDataService.GetItemName(item); // before AddItem drains StackSize
-                if (_player.Inventory.AddItem(item, _player))
-                {
-                    AudioService.Play(Sfx.PickUp, 0.6f);
-                    ShowInfo($"+ {name}", new Color(180, 220, 120));
-                    drop.Items.Remove(item);
-                }
-                else full = true;
-            }
-
-            if (drop.IsEmpty) _lootDrops.RemoveAt(i);
-            any = true;
-        }
-
-        if (!any) ShowInfo(L("mono.world.nothing_nearby"), Theme.ForegroundDim);
-        else if (full) ShowInfo(L("mono.world.inventory_full"), Theme.Error);
+            if (!r.Nearby) { ShowInfo(L("mono.world.nothing_nearby"), Theme.ForegroundDim); return; }
+            if (r.PickedUp.Count > 0) AudioService.Play(Sfx.PickUp, 0.6f);
+            foreach (var line in r.PickedUp)
+                ShowInfo(line.Count > 1 ? $"+ {line.Count} {line.Name}" : $"+ {line.Name}", new Color(180, 220, 120));
+            if (r.Full) ShowInfo(L("mono.world.inventory_full"), Theme.Error);
+        });
     }
 
-    private bool IsNearLoot() => _lootDrops.Any(d => Vector3.Distance(
-        new Vector3(_pos.X, 0f, _pos.Z),
-        new Vector3(d.Position.X, 0f, d.Position.Z)) <= PickupRange);
+    private bool IsNearLoot() => _host.LootSpots.Any(spot =>
+        System.Numerics.Vector2.Distance(new(_pos.X, _pos.Z), spot) <= WorldSim.PickupRange);
 
     // ── Death / respawn ───────────────────────────────────────────────────────
 
@@ -1591,8 +1557,8 @@ public class WorldScreen : Screen
 
         // Loot drops (flat quads on the floor — plain vertex-colored, no texture stage)
         _effect.TextureEnabled = false;
-        foreach (var drop in _lootDrops)
-            DrawLootDrop(gd, drop);
+        foreach (var spot in _host.LootSpots)
+            DrawLootDrop(gd, spot);
         _effect.TextureEnabled = true;
 
         // Waypoint shrines (geometry baked into decoVerts, but WorldWaypoint also has its own mesh)
@@ -1708,7 +1674,7 @@ public class WorldScreen : Screen
         gd.BlendState = prevBlend;
     }
 
-    private void DrawLootDrop(GraphicsDevice gd, WorldLootDrop drop)
+    private void DrawLootDrop(GraphicsDevice gd, System.Numerics.Vector2 spot)
     {
         const float hs = 0.28f;
         const float y  = 0.07f;
@@ -1716,10 +1682,10 @@ public class WorldScreen : Screen
         var gold  = new Color(220, 185, 60);
         var verts = new VertexPositionColor[]
         {
-            new(new Vector3(drop.Position.X - hs, y, drop.Position.Z - hs), gold),
-            new(new Vector3(drop.Position.X + hs, y, drop.Position.Z - hs), gold),
-            new(new Vector3(drop.Position.X - hs, y, drop.Position.Z + hs), gold),
-            new(new Vector3(drop.Position.X + hs, y, drop.Position.Z + hs), gold),
+            new(new Vector3(spot.X - hs, y, spot.Y - hs), gold),
+            new(new Vector3(spot.X + hs, y, spot.Y - hs), gold),
+            new(new Vector3(spot.X - hs, y, spot.Y + hs), gold),
+            new(new Vector3(spot.X + hs, y, spot.Y + hs), gold),
         };
         int[] idx = [0, 1, 2, 1, 3, 2];
 
@@ -3429,8 +3395,12 @@ public class WorldScreen : Screen
         {
             if (!r.Success)
             {
-                AddFloatText(r.Reason == "wrong_class" ? L("mono.world.wrong_class_item") : L("mono.world.cannot_equip"),
-                             new Color(200, 80, 60));
+                AddFloatText(r.Reason switch
+                {
+                    "wrong_class"   => L("mono.world.wrong_class_item"),
+                    "level_too_low" => LF("mono.world.level_too_low_item", eq.RequiredLevel),
+                    _               => L("mono.world.cannot_equip"),
+                }, new Color(200, 80, 60));
                 return;
             }
             _inventorySelected = -1;
@@ -3597,8 +3567,10 @@ public class WorldScreen : Screen
                     }
                     else
                     {
-                        Gfx.Text(sb, Assets.FontSmall, L("mono.world.wrong_class"),
-                            new Vector2(ix + 492, cy + 5), new Color(180, 80, 60));
+                        // v0.3: gear has a required level too (Lib's EquipmentItem.MeetsLevel).
+                        string why = eq.FitsClass(_player) ? LF("mono.world.needs_level", eq.RequiredLevel)
+                                                           : L("mono.world.wrong_class");
+                        Gfx.Text(sb, Assets.FontSmall, why, new Vector2(ix + 492, cy + 5), new Color(180, 80, 60));
                     }
                 }
 

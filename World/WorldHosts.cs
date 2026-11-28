@@ -41,6 +41,11 @@ public interface IWorldHost : IDisposable
     TravelResult TravelTo(int roomId);
     /// <summary>Respawn a dead player at its nearest discovered waypoint.</summary>
     void Respawn();
+    /// <summary>Where the player's own loot lies on the ground (items that didn't fit the bags).</summary>
+    IReadOnlyList<Vector2> LootSpots { get; }
+    /// <summary>Picks up the player's loot within <see cref="WorldSim.PickupRange"/> (the sim's rule;
+    /// the realm's online, which also answers with the changed character).</summary>
+    Task<PickupResult> PickUpLootAsync();
     void Tick(float dt);
     IReadOnlyList<SimEvent> DrainEvents();
 }
@@ -72,6 +77,8 @@ public sealed class LocalWorldHost : IWorldHost
     public SkillUse UseSkill(Skill skill) => _sim.UseSkill(_id, skill);
     public TravelResult TravelTo(int roomId) => _sim.TravelTo(_id, roomId);
     public void Respawn() => _sim.RespawnAtNearestWaypoint(_id);
+    public IReadOnlyList<Vector2> LootSpots => _sim.DropsOf(_id).Select(d => d.Position).ToList();
+    public Task<PickupResult> PickUpLootAsync() => Task.FromResult(_sim.PickUpLoot(_id));
     public void Tick(float dt) => _sim.Tick(dt);
     public IReadOnlyList<SimEvent> DrainEvents() => _sim.DrainEvents();
     public void Dispose() { }
@@ -157,6 +164,9 @@ public sealed class RemoteWorldHost : IWorldHost
     }
 
     public void Respawn() => Send(WorldHubNames.Respawn);
+
+    public IReadOnlyList<Vector2> LootSpots => _replica.Drops.Select(d => new Vector2(d.X, d.Z)).ToList();
+    public Task<PickupResult> PickUpLootAsync() => ActAsync(WorldHubNames.PickUpLoot, PickupResult.Nothing);
 
     // ── Chat and parties (P4) ─────────────────────────────────────────────────
 

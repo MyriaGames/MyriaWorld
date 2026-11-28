@@ -1,6 +1,7 @@
 using System.Numerics;
 using Myria.Lib.Core.Entities;
 using Myria.Lib.Core.Entities.Characters;
+using Myria.Lib.Core.Entities.Items;
 using Myria.Lib.Core.Entities.Effects;
 using Myria.Lib.Core.Entities.Maps;
 using Myria.Lib.Core.Entities.Monsters;
@@ -9,6 +10,7 @@ using Myria.Lib.Core.Systems.Enums;
 using Myria.Mono.Lib.Combat;
 using Myria.Mono.Lib.Monsters;
 using Myria.Mono.Lib.Navigation;
+using Myria.Mono.Lib.Net;
 using Myria.Mono.Lib.Simulation;
 using Myria.Mono.Lib.Spawning;
 using Xunit;
@@ -380,6 +382,88 @@ public class WorldSimTests
         Assert.Equal([1, 2], kills.Select(k => k.PlayerId).OrderBy(x => x));   // P3: both fought it, both are paid
         Assert.All(kills, k => Assert.Equal(m.Data.Exp, k.Reward.Xp));         // full XP each, as in Lib
         Assert.Null(a.Target); Assert.Null(b.Target);              // both drop the dead monster
+    }
+
+    // ── Ground loot and the map (P4) ──────────────────────────────────────────
+
+    private static void FillBags(Character c)
+    {
+        c.Inventory.Items.Clear();
+        for (int i = 0; i < c.Inventory.Capacity; i++)
+            c.Inventory.Items.Add(new MaterialItem { Id = $"filler_{i}", Name = $"Filler {i}" });
+    }
+
+    [Fact]
+    public void Kill_WithFullBags_LeavesTheLootOnTheGround_ForTheKillerOnly_PickedUpOnceThereIsRoom()
+    {
+        var sim = NewSim();
+        var p = sim.AddPlayer(1, Knight("Full"), new Vector2(10, 10));
+        var other = sim.AddPlayer(2, Knight("Other"), new Vector2(12, 10));
+        var m = sim.MonstersOnFace(0)[0];
+        m.Data.LootTable = [new MaterialItem { Id = "ore", Name = "Ore", StackSize = 2 }];
+        m.Data.CurrentHealth = 1;
+        FillBags(p.Character);
+        PlaceNextTo(sim, 1, m);
+        var killedAt = m.Position;
+        sim.SetTarget(1, m);
+        sim.StartAutoAttack(1);
+        var kill = Assert.Single(TickFor(sim, 5f).OfType<MonsterKilledEvent>());
+        Assert.Equal(1, kill.Reward.Dropped.Count);
+
+        var drop = Assert.Single(sim.DropsOf(1));
+        Assert.Equal(killedAt, drop.Position);
+        Assert.Empty(sim.DropsOf(2));                                   // nobody else's
+        sim.Teleport(2, killedAt);
+        Assert.False(sim.PickUpLoot(2).Nearby);
+
+        sim.Teleport(1, killedAt + new Vector2(WorldSim.PickupRange + 1f, 0f));
+        Assert.False(sim.IsNearLoot(1));
+        Assert.False(sim.PickUpLoot(1).Nearby);                         // too far
+
+        sim.Teleport(1, killedAt + new Vector2(1f, 0f));
+        Assert.True(sim.IsNearLoot(1));
+        var stillFull = sim.PickUpLoot(1);
+        Assert.True(stillFull.Nearby && stillFull.Full);
+        Assert.Empty(stillFull.PickedUp);
+        Assert.Single(sim.DropsOf(1));                                  // stays on the ground
+
+        p.Character.Inventory.Items.RemoveAt(0);
+        var picked = sim.PickUpLoot(1);
+        Assert.False(picked.Full);
+        Assert.Equal(new LootLine("Ore", 2), Assert.Single(picked.PickedUp));
+        Assert.Contains(p.Character.Inventory.Items, i => i.Id == "ore" && i.StackSize == 2);
+        Assert.Empty(sim.DropsOf(1));
+    }
+
+    [Fact]
+    public void LeavingTheWorld_LeavesNoLootBehind()
+    {
+        var sim = NewSim();
+        var p = sim.AddPlayer(1, Knight("Full"), new Vector2(10, 10));
+        var m = sim.MonstersOnFace(0)[0];
+        m.Data.LootTable = [new MaterialItem { Id = "ore", Name = "Ore" }];
+        m.Data.CurrentHealth = 1;
+        FillBags(p.Character);
+        PlaceNextTo(sim, 1, m);
+        sim.SetTarget(1, m);
+        sim.StartAutoAttack(1);
+        TickFor(sim, 5f);
+        Assert.Single(sim.DropsOf(1));
+
+        sim.RemovePlayer(1);
+        Assert.Empty(sim.DropsOf(1));
+    }
+
+    [Fact]
+    public void VisitedFaces_AreRecorded_AsThePlayerWalks_AndRestored()
+    {
+        var sim = NewSim();
+        var p = sim.AddPlayer(1, Knight(), new Vector2(150, 50), visitedFaces: [2, 999, -1]);
+        Assert.Equal([1, 2], p.VisitedFaces.Order());                   // where it stands, plus the saved one; junk dropped
+        sim.SetMoveDirection(1, new Vector2(-1, 0));
+        TickFor(sim, 8f);
+        Assert.Equal(0, p.Face);
+        Assert.Equal([0, 1, 2], p.VisitedFaces.Order());
     }
 
     // ── Group rules (P3) ──────────────────────────────────────────────────────

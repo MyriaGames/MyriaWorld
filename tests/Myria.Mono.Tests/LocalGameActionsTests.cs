@@ -182,6 +182,17 @@ public class LocalGameActionsTests
     }
 
     [Fact]
+    public void Equip_BelowTheItemsLevel_IsRefusedAsSuch()
+    {
+        var sword = NewSword();
+        sword.RequiredLevel = _player.Level + 1;   // v0.3: gear has a required level
+        _player.Inventory.AddItem(sword, _player);
+
+        Assert.Equal("level_too_low", Run(Actions.EquipAsync(new ItemRef(Sword, 0))).Reason);
+        Assert.Null(_player.WeaponSlot);
+    }
+
+    [Fact]
     public void Unequip_InventoryFull_KeepsTheItemEquipped()
     {
         var worn = NewSword();
