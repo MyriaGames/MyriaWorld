@@ -13,6 +13,7 @@ using Myria.Lib.Core.Systems;
 using Myria.Lib.Core.Systems.Enums;
 using Myria.Lib.Core.Systems.Events;
 using Myria.Mono.Actions;
+using Myria.Mono.Lib.Net;
 using Myria.Mono.Services;
 using Myria.Mono.UI;
 using Myria.Mono.World;
@@ -45,11 +46,16 @@ public class WorldScreen : Screen
     private string _roomName    = "";
 
     // ── World simulation (Myria.Mono.Lib) ─────────────────────────────────────────
-    // The real-time world runs in WorldSim, the same host the Mono realm will run. This screen only
-    // sends intents (move, target, attack, skill) and draws what the sim reports. Offline there's
-    // one player, the local one.
-    private WorldSim  _sim       = null!;
+    // The real-time world runs in a WorldSim: in-process offline (LocalWorldHost), on the Mono realm
+    // online (RemoteWorldHost, P2). This screen only sends intents (move, target, attack, skill,
+    // travel, respawn) through _host and draws what it reports.
+    private IWorldHost _host     = null!;
     private SimPlayer _simPlayer = null!;
+    private readonly OnlineSession? _online;
+    private bool Online => _online != null;
+    /// <summary>The movement the player holds this frame; online it's sent once at the end of the
+    /// frame, so it drops to zero whenever a menu takes the input.</summary>
+    private System.Numerics.Vector2 _moveIntent;
     private const int LocalPlayerId = WorldMonster.LocalPlayerId;
     // One client-side view (model, hit flash, height) per simulated monster.
     private readonly Dictionary<SimMonster, WorldMonster> _monsterViews = new();
@@ -61,7 +67,7 @@ public class WorldScreen : Screen
     private WorldMonster? _target
     {
         get => _simPlayer.Target is { } t ? ViewOf(t) : null;
-        set => _sim.SetTarget(LocalPlayerId, value?.Sim);
+        set => _host.SetTarget(value?.Sim);
     }
 
     // ── NPC state ─────────────────────────────────────────────────────────────
@@ -140,9 +146,11 @@ public class WorldScreen : Screen
     private IReadOnlyList<WorldBuilding> _buildings = [];
 
     // ── Waypoints ─────────────────────────────────────────────────────────────
-    private IReadOnlyList<WorldWaypoint>  _waypoints         = [];
-    private readonly HashSet<int>         _discoveredWpRooms = new();
+    private IReadOnlyList<WorldWaypoint>  _waypoints         = [];   // the shrines' visuals
     private readonly FastTravelOverlay    _fastTravel        = new();
+    // Which shrines are discovered is the simulation's (the realm's, online): it decides
+    // discovery, travel and respawn.
+    private IReadOnlyCollection<int> _discoveredWpRooms => _simPlayer.DiscoveredWaypoints;
 
     // ── Terrain height data ───────────────────────────────────────────────────
     private float[] _heights = [];
@@ -225,7 +233,17 @@ public class WorldScreen : Screen
     private float _autosaveTimer = AutosaveInterval;
 
     // ─────────────────────────────────────────────────────────────────────────
-    public WorldScreen(Character player) { _player = player; }
+    /// <param name="online">Online play on the joined Mono realm (P2): the character has entered the
+    /// realm's world through this session. Null for offline play.</param>
+    public WorldScreen(Character player, OnlineSession? online = null)
+    {
+        _player = player;
+        _online = online;
+    }
+
+    // Online the realm changes the level (the character arrives already levelled), so Lib's
+    // LeveledUp never fires here; the screen notices the change instead.
+    private int _shownLevel;
 
     // ── Lifecycle ─────────────────────────────────────────────────────────────
 
@@ -251,12 +269,19 @@ public class WorldScreen : Screen
         _spawnZones.Build(gd, _navMesh, _heights, _spawnLayout);
         (_decoVerts, _decoIdx, _buildings, _waypoints) = WorldDecorationSpawner.Build(_navMesh, _heights);
 
-        _actions = new LocalGameActions(_player, () => _currentRoom?.Id, IsNpcInRange,
-            isInCombat: () => _monsters.Any(m => m.State == MonsterAiState.Aggroed));
+        // Online, the realm owns the character: non-combat actions come with P4 and are refused
+        // until then (the screen also says so before even trying).
+        _actions = Online
+            ? new OnlineUnavailableActions()
+            : new LocalGameActions(_player, () => _currentRoom?.Id, IsNpcInRange,
+                isInCombat: () => _monsters.Any(m => m.State == MonsterAiState.Aggroed));
 
-        var progress = Myria.Mono.Services.WorldProgressService.Load(_player.Name);
-        foreach (int room in progress.DiscoveredWaypointRooms) _discoveredWpRooms.Add(room);
-        foreach (int face in progress.VisitedFaces)            _visitedFaces.Add(face);
+        // Offline progress (local file). Online the realm keeps position and waypoints; the map's
+        // visited faces aren't kept there yet, so an online session starts with a fresh map.
+        var progress = Online
+            ? new Myria.Mono.Services.WorldProgressService.Progress(new(), new())
+            : Myria.Mono.Services.WorldProgressService.Load(_player.Name);
+        foreach (int face in progress.VisitedFaces) _visitedFaces.Add(face);
         _minimapRenderer = new MinimapRenderer();
         _minimapRenderer.Build(gd, _navMesh, _effect);
         _worldMap.Build(gd, _navMesh, _effect, _sw, _sh);
@@ -273,24 +298,37 @@ public class WorldScreen : Screen
         };
 
         _player.LeveledUp += OnLevelUp;
-        _player.LeveledUp += (_, e) =>
+        _player.LeveledUp += (_, e) => ShowLevelUpBanner(e.NewLevel);
+        _shownLevel = _player.Level;
+
+        System.Numerics.Vector2 start;
+        if (_online is { } session)
         {
-            _levelUpTimer = LevelUpTime;
-            _levelUpTo    = e.NewLevel;
-        };
+            // Online: the realm placed the character; it runs the world, this mirrors it.
+            start = new System.Numerics.Vector2(session.Entered.X, session.Entered.Z);
+            _host = new RemoteWorldHost(session, _navMesh, _player, LocalPlayerId,
+                roomById:        WorldDataService.GetRoom,
+                canEnter:        WorldDataService.CanEnter,
+                monsterTemplate: id => MonsterService.GetMonsterById(id));
+        }
+        else
+        {
+            // Restore where the character last saved (falls back to its saved room, then the origin).
+            System.Numerics.Vector2? savedPos = progress.PosX is { } sx && progress.PosZ is { } sz
+                ? new System.Numerics.Vector2(sx, sz) : null;
+            start = SpawnLocator.ResolveStart(_navMesh, savedPos, _player.CurrentRoomId, CanEnterRoomId);
 
-        // Restore where the character last saved (falls back to its saved room, then the origin).
-        System.Numerics.Vector2? savedPos = progress.PosX is { } sx && progress.PosZ is { } sz
-            ? new System.Numerics.Vector2(sx, sz) : null;
-        var start = SpawnLocator.ResolveStart(_navMesh, savedPos, _player.CurrentRoomId, CanEnterRoomId);
-
-        // The world simulation (Myria.Mono.Lib): offline it runs here, in-process, with the local
-        // player as its only player. The Mono realm will run the same WorldSim for everyone.
-        _sim = new WorldSim(_navMesh, _spawnLayout,
-            roomById: WorldDataService.GetRoom,
-            canEnter: WorldDataService.CanEnter,
-            isNight:  () => _dayNight.IsNight);
-        _simPlayer = _sim.AddPlayer(LocalPlayerId, _player, start);
+            // Offline the world simulation (Myria.Mono.Lib) runs here, in-process, with the local
+            // player as its only player; the Mono realm runs the same WorldSim for everyone.
+            var sim = new WorldSim(_navMesh, _spawnLayout,
+                roomById:  WorldDataService.GetRoom,
+                canEnter:  WorldDataService.CanEnter,
+                isNight:   () => _dayNight.IsNight,
+                waypoints: Waypoints.Build(_navMesh));
+            _host = new LocalWorldHost(sim, LocalPlayerId, _player, start, progress.DiscoveredWaypointRooms);
+        }
+        _simPlayer = _host.Player;
+        _host.DrainEvents();   // discoveries made just by being placed aren't announced
 
         // Resolve starting face without announcing the room name
         UpdateFace(_navMesh.FindFaceIndex(start), announce: false);
@@ -322,6 +360,7 @@ public class WorldScreen : Screen
     public override void Unload()
     {
         _player.LeveledUp -= OnLevelUp;
+        _host.Dispose();   // online: leaves the realm's world, which saves the character
         _effect.Dispose();
         _navRenderer.Dispose();
         _minimapRenderer.Dispose();
@@ -338,9 +377,58 @@ public class WorldScreen : Screen
         AudioService.Play(Sfx.LevelUp, 0.85f);
     }
 
+    private void ShowLevelUpBanner(int newLevel)
+    {
+        _levelUpTimer = LevelUpTime;
+        _levelUpTo    = newLevel;
+    }
+
     // ── Update ────────────────────────────────────────────────────────────────
 
+    /// <summary>
+    /// One frame. Offline the world only advances inside <see cref="UpdateFrame"/>, past every menu,
+    /// dialog and the death screen, so it pauses there as before. Online it never pauses (user
+    /// decision 2026-11-28): the realm's world is stepped first, whatever is open, and the movement
+    /// held this frame is sent at the end (zero when a menu took the input).
+    /// </summary>
     public override void Update(GameTime gt)
+    {
+        _moveIntent = System.Numerics.Vector2.Zero;
+        if (Online)
+        {
+            StepWorld((float)gt.ElapsedGameTime.TotalSeconds);
+            if (_player.Level > _shownLevel)
+            {
+                OnLevelUp(this, new LevelUpEventArgs(_shownLevel, _player.Level));
+                ShowLevelUpBanner(_player.Level);
+            }
+        }
+        _shownLevel = _player.Level;
+
+        UpdateFrame(gt);
+
+        if (Online) _host.SetMoveDirection(_moveIntent);
+    }
+
+    /// <summary>Advances the world (in-process or mirrored) and presents what happened.</summary>
+    private void StepWorld(float dt)
+    {
+        if (_host.Clock is { } clock) _dayNight.Clock.Set(clock.TimeOfDay);   // online: the realm's time
+        var posBefore = _simPlayer.Position;
+        _host.Tick(dt);
+        ApplySimEvents();
+        SyncPlayerFromSim();
+        // Online, monsters arrive with snapshots after a face change: refresh the list every frame.
+        if (Online) _monsters = GetOrSpawnMonsters(_currentFace);
+        if (_simPlayer.Position != posBefore && _footstepTimer <= 0f)
+        {
+            float pitch = _currentTerrain is "dungeon" or "cave" ? -0.3f : 0f;
+            AudioService.Play(Sfx.Footstep, 0.55f, pitch);
+            _footstepTimer = FootstepInterval;
+        }
+    }
+
+    private void UpdateFrame(GameTime gt)
     {
         float dt = (float)gt.ElapsedGameTime.TotalSeconds;
         var   kb = Keyboard.GetState();
@@ -419,6 +507,7 @@ public class WorldScreen : Screen
         if ((KeyBinding.WasJustPressed(kb, _prevKb, kbb.Interact) || WasKeyJustPressed(kb, Keys.E))
             && _nearbyNpc != null && !_showPause && !_showInventory && _npcDialog == null)
         {
+            if (Online) { AddFloatText(L("mono.world.online_unavailable"), Theme.ForegroundDim); _prevKb = kb; return; }
             _npcDialog = _nearbyNpc;
             _npcDialogFeedback = "";
             _prevKb = kb; return;
@@ -438,8 +527,8 @@ public class WorldScreen : Screen
             var wp = NearbyWaypoint();
             if (wp != null)
             {
-                _discoveredWpRooms.Add(wp.RoomId);
-                var known = _waypoints.Where(w => _discoveredWpRooms.Contains(w.RoomId)).ToList();
+                // The shrine stood at counts as known; the sim records it when travelling from it.
+                var known = _waypoints.Where(w => w.RoomId == wp.RoomId || _discoveredWpRooms.Contains(w.RoomId)).ToList();
                 _fastTravel.Open(wp.RoomId, known, _worldMap);
                 _prevMouse = ms; _prevKb = kb; return;
             }
@@ -582,7 +671,8 @@ public class WorldScreen : Screen
             if (KeyBinding.IsDown(kb, kbb.MoveRight)    || kb.IsKeyDown(Keys.Right)) move += camRight;
             if (move.LengthSquared() <= 0.01f) move = Vector3.Zero;
         }
-        _sim.SetMoveDirection(LocalPlayerId, new System.Numerics.Vector2(move.X, move.Z));
+        _moveIntent = new System.Numerics.Vector2(move.X, move.Z);
+        if (!Online) _host.SetMoveDirection(_moveIntent);   // online: sent once at the end of Update
 
         // ── Ray-pick: click selects a target, double-click starts auto-attack ─
         if (leftClicked)
@@ -591,25 +681,17 @@ public class WorldScreen : Screen
             bool isDoubleClick = picked != null
                               && picked == _lastClickedMonster
                               && gt.TotalGameTime.TotalSeconds - _lastClickTime < 0.4;
-            if (isDoubleClick)       _sim.StartAutoAttack(LocalPlayerId);   // first swing right away
-            else if (picked == null) _sim.StopAutoAttack(LocalPlayerId);
+            if (isDoubleClick)       _host.StartAutoAttack();   // first swing right away
+            else if (picked == null) _host.StopAutoAttack();
             _lastClickedMonster = picked;
             _lastClickTime      = gt.TotalGameTime.TotalSeconds;
         }
 
         // ── Advance the world ─────────────────────────────────────────────────
-        // Only here, so the world still pauses while a menu, dialog or the inventory is open, or
-        // the player is dead (those branches return above), exactly as before.
-        var posBefore = _simPlayer.Position;
-        _sim.Tick(dt);
-        ApplySimEvents();
-        SyncPlayerFromSim();
-        if (_simPlayer.Position != posBefore && _footstepTimer <= 0f)
-        {
-            float pitch = _currentTerrain is "dungeon" or "cave" ? -0.3f : 0f;
-            AudioService.Play(Sfx.Footstep, 0.55f, pitch);
-            _footstepTimer = FootstepInterval;
-        }
+        // Offline only here, so the world still pauses while a menu, dialog or the inventory is
+        // open, or the player is dead (those branches return above), exactly as before. Online the
+        // realm's world was already stepped at the top of Update: it never pauses.
+        if (!Online) StepWorld(dt);
 
         // Client-side monster views: keep them on the terrain, fade hit flashes.
         foreach (var m in _monsters)
@@ -635,7 +717,7 @@ public class WorldScreen : Screen
         if (_infoMsgTimer          > 0f) _infoMsgTimer          -= dt;
         if (_levelUpTimer          > 0f) _levelUpTimer          -= dt;
         if (_savedFlashTimer       > 0f) _savedFlashTimer       -= dt;
-        if (!_isDead)
+        if (!_isDead && !Online)   // online the realm saves
         {
             _autosaveTimer -= dt;
             if (_autosaveTimer <= 0f)
@@ -742,7 +824,7 @@ public class WorldScreen : Screen
     /// <summary>Turns what the sim reported into the screen's feedback (text, sound, effects).</summary>
     private void ApplySimEvents()
     {
-        foreach (var e in _sim.DrainEvents())
+        foreach (var e in _host.DrainEvents())
         {
             switch (e)
             {
@@ -781,8 +863,27 @@ public class WorldScreen : Screen
                     AudioService.Play(Sfx.SkillCast, 0.55f);
                     break;
                 case MonsterKilledEvent k:
-                    PresentKill(ViewOf(k.Monster), k.Reward);
+                    PresentKill(ViewOf(k.Monster), KillSummary.From(k.Reward), k.Reward.Dropped);
                     break;
+                case RemoteKillEvent rk:
+                    PresentKill(ViewOf(rk.Monster), rk.Summary, dropped: null);
+                    break;
+                case WaypointDiscoveredEvent wd:
+                    ShowQuestMsg(LF("mono.world.waypoint_discovered", wd.Waypoint.Name), new Color(100, 180, 255));
+                    break;
+                case TravelledEvent tr:
+                    UpdateFace(_simPlayer.Face, announce: true);
+                    AddFloatText(LF("mono.world.travelled", tr.Waypoint.Name), new Color(100, 180, 255));
+                    break;
+                case SkillRefusedEvent sr:
+                    ShowSkillRefusal(sr.Result);
+                    break;
+                case TravelRefusedEvent trr:
+                    ShowTravelRefusal(trr.Result);
+                    break;
+                case DisconnectedEvent dc:
+                    LeaveOnline(dc.Reason);
+                    return;
                 case PlayerHitEvent hit:
                     AddFloatText(LF("mono.world.dmg_hp", hit.Damage), new Color(200, 80, 60));
                     break;
@@ -860,13 +961,7 @@ public class WorldScreen : Screen
                 AddFloatText(L("mono.world.hostile_area"), new Color(200, 120, 50));
         }
 
-        // Waypoint discovery — auto-discover when entering a city face for the first time
-        if (announce && face != null && face.RoomId.HasValue)
-        {
-            var wp = _waypoints.FirstOrDefault(w => w.RoomId == face.RoomId.Value);
-            if (wp != null && _discoveredWpRooms.Add(wp.RoomId))
-                ShowQuestMsg(LF("mono.world.waypoint_discovered", wp.Name), new Color(100, 180, 255));
-        }
+        // Waypoint discovery is the simulation's (WaypointDiscoveredEvent), the realm's online.
 
         // Swap monster list to the current face's pool (spawn if first visit)
         _monsters = GetOrSpawnMonsters(faceIndex);
@@ -885,7 +980,14 @@ public class WorldScreen : Screen
     /// <summary>Views of the monsters on a face. The sim decides which monsters exist (spawning them
     /// on first visit; open plains only at night).</summary>
     private List<WorldMonster> GetOrSpawnMonsters(int faceIndex)
-        => _sim.MonstersOnFace(faceIndex).Select(ViewOf).ToList();
+    {
+        var sims = _host.MonstersOnFace(faceIndex);
+        // Online, monster mirrors come and go with snapshots: forget the views of ones that left.
+        if (Online && _monsterViews.Count > sims.Count)
+            foreach (var gone in _monsterViews.Keys.Where(k => !sims.Contains(k)).ToList())
+                _monsterViews.Remove(gone);
+        return sims.Select(ViewOf).ToList();
+    }
 
     private List<WorldNpc> GetOrSpawnNpcs(int faceIndex)
     {
@@ -920,6 +1022,7 @@ public class WorldScreen : Screen
 
     private void HandleGather()
     {
+        if (Online) { AddFloatText(L("mono.world.online_unavailable"), Theme.ForegroundDim); return; }
         if (_nearbyNode == null) return;
 
         if (_nearbyNode.IsDepleted)
@@ -1030,9 +1133,12 @@ public class WorldScreen : Screen
 
     /// <summary>Asks the sim to use a skill: it casts now, or queues it and walks into range.
     /// Feedback for refusals is shown here; hits, kills and heals arrive as sim events.</summary>
-    private void TryActivateSkill(Skill skill)
+    private void TryActivateSkill(Skill skill) => ShowSkillRefusal(_host.UseSkill(skill));
+
+    /// <summary>Feedback for a refused skill: right away offline, when the realm answers online.</summary>
+    private void ShowSkillRefusal(SkillUse result)
     {
-        switch (_sim.UseSkill(LocalPlayerId, skill))
+        switch (result)
         {
             case SkillUse.NotReady:      AddFloatText(L("mono.world.not_ready"), Theme.ForegroundDim);          break;
             case SkillUse.NotEnoughMana: AddFloatText(L("mono.world.not_enough_mana"), new Color(60, 120, 210)); break;
@@ -1042,27 +1148,26 @@ public class WorldScreen : Screen
         }
     }
 
-    // GM1/GM3/GM6: presents a kill. The sim already paid the rewards (Myria.Mono.Lib's KillRewards):
-    // XP, quest kill progress and loot. Items that didn't fit a full inventory lie at the kill
-    // site, picked up later with Interact.
-    private void PresentKill(WorldMonster m, KillReward reward)
+    // GM1/GM3/GM6: presents a kill. The sim already paid the rewards (Myria.Mono.Lib's KillRewards;
+    // the realm online): XP, quest kill progress and loot. Offline, items that didn't fit a full
+    // inventory lie at the kill site (<paramref name="dropped"/>), picked up later with Interact.
+    // Online there's no ground loot yet (P4): the realm keeps nothing that didn't fit.
+    private void PresentKill(WorldMonster m, KillSummary kill, IReadOnlyList<Item>? dropped)
     {
-        AddFloatText(LF("mono.world.defeated", reward.Xp), Theme.GoldSoft);
-        foreach (var quest in reward.QuestsCompleted)
-            AddFloatText(LF("mono.world.quest_complete", WorldDataService.Localize(quest.Name)), Theme.GoldSoft);
+        AddFloatText(LF("mono.world.defeated", kill.Xp), Theme.GoldSoft);
+        foreach (var quest in kill.QuestNames)
+            AddFloatText(LF("mono.world.quest_complete", WorldDataService.Localize(quest)), Theme.GoldSoft);
 
-        if (reward.Looted.Count > 0)
-            AddFloatText(LootLine(reward.Looted), new Color(170, 210, 120));
-        if (reward.Dropped.Count > 0)
+        if (kill.Loot.Count > 0)
+            AddFloatText(string.Join(", ", kill.Loot.Select(l => l.Count > 1 ? $"+{l.Count} {l.Name}" : $"+{l.Name}")),
+                         new Color(170, 210, 120));
+        if (dropped is { Count: > 0 })
         {
-            _lootDrops.Add(new WorldLootDrop(m.Position, reward.Dropped.ToList(), gold: 0));
+            _lootDrops.Add(new WorldLootDrop(m.Position, dropped.ToList(), gold: 0));
             AddFloatText(L("mono.world.loot_dropped"), Theme.Error);
         }
-
-        static string LootLine(IReadOnlyList<Item> items) => string.Join(", ", items
-            .GroupBy(i => i.Name)
-            .Select(g => g.Sum(x => x.StackSize) > 1
-                ? $"+{g.Sum(x => x.StackSize)} {g.Key}" : $"+{g.Key}"));
+        else if (dropped is null && kill.DroppedCount > 0)
+            AddFloatText(L("mono.world.loot_lost_online"), Theme.Error);
     }
 
     private void TryPickupNearbyLoot()
@@ -1122,35 +1227,45 @@ public class WorldScreen : Screen
             Vector3.Distance(new Vector3(_pos.X, 0f, _pos.Z), new Vector3(w.Position.X, 0f, w.Position.Z))
             <= WorldWaypoint.InteractRange);
 
-    /// <summary>Teleports the player next to <paramref name="wp"/>. The pillar itself isn't
-    /// walkable, so try a ring of offsets and take the first that lands on the navmesh.</summary>
-    private void TravelTo(WorldWaypoint wp)
-    {
-        foreach (var o in SpawnLocator.WaypointOffsets)
-        {
-            var target = new System.Numerics.Vector2(wp.Position.X + o.X, wp.Position.Z + o.Y);
-            int face = _navMesh.FindFaceIndex(target);
-            if (face < 0) continue;
+    /// <summary>Asks the host to travel to <paramref name="wp"/>'s shrine. The simulation checks it
+    /// (standing at a shrine, destination discovered) and reports the trip as a TravelledEvent;
+    /// online the realm decides and refusals come back as TravelRefusedEvent.</summary>
+    private void TravelTo(WorldWaypoint wp) => ShowTravelRefusal(_host.TravelTo(wp.RoomId));
 
-            _sim.Teleport(LocalPlayerId, target);   // also drops target and auto-attack
-            UpdateFace(face, announce: true);
-            SyncPlayerFromSim();
-            AddFloatText(LF("mono.world.travelled", wp.Name), new Color(100, 180, 255));
-            return;
-        }
+    private void ShowTravelRefusal(TravelResult result)
+    {
+        if (result != TravelResult.Travelled)
+            AddFloatText(L("mono.world.travel_refused"), Theme.Error);
     }
 
+    /// <summary>The realm ended the game connection (kick, ban, revoked login, or it went away):
+    /// back to the character list, saying why.</summary>
+    private void LeaveOnline(string? reason)
+    {
+        string notice = L(reason switch
+        {
+            KickReasons.Banned         => "mono.online.left.banned",
+            KickReasons.SessionRevoked => "mono.online.left.session_revoked",
+            KickReasons.AccountDeleted or KickReasons.AccountRenamed => "mono.online.left.account_changed",
+            KickReasons.Kicked         => "mono.online.left.kicked",
+            _                          => "mono.online.left.connection_lost",
+        });
+        OnlineCharacterSelectScreen.PendingNotice = notice;   // shown when the list reappears
+        ScreenManager.Instance.GoBack();
+    }
+
+    /// <summary>Back to life at the nearest discovered waypoint (the simulation's rule; online the
+    /// realm's record of discoveries), with full HP/MP.</summary>
     private void Respawn()
     {
-        // Nearest discovered waypoint to where the player fell, else the origin.
-        var knownWaypoints = _waypoints
-            .Where(w => _discoveredWpRooms.Contains(w.RoomId))
-            .Select(w => new System.Numerics.Vector2(w.Position.X, w.Position.Z));
-        var spot = SpawnLocator.ResolveRespawn(_navMesh, new System.Numerics.Vector2(_pos.X, _pos.Z), knownWaypoints, CanEnterRoomId);
-
-        // Full HP/MP, placed at the spot; every monster stops chasing so nobody re-engages instantly.
-        _sim.Respawn(LocalPlayerId, spot);
-        UpdateFace(_navMesh.FindFaceIndex(spot), announce: false);
+        _host.Respawn();
+        if (Online)
+        {
+            // The realm's next snapshot brings the player back; ask again only if it doesn't.
+            _deathTimer = 1f;
+            return;
+        }
+        UpdateFace(_navMesh.FindFaceIndex(_simPlayer.Position), announce: false);
         SyncPlayerFromSim();
     }
 
@@ -2929,8 +3044,9 @@ public class WorldScreen : Screen
 
     private void QuickSave()
     {
-        if (SaveGame()) _savedFlashTimer = SavedFlashTime;
         _showPause = false;
+        if (Online) { AddFloatText(L("mono.world.online_autosave"), Theme.ForegroundDim); return; }
+        if (SaveGame()) _savedFlashTimer = SavedFlashTime;
     }
 
     /// <summary>
@@ -2940,6 +3056,10 @@ public class WorldScreen : Screen
     /// </summary>
     private bool SaveGame()
     {
+        // Online the realm owns and saves the character (every minute and on leaving); nothing is
+        // written locally, so an offline save of the same name is never touched.
+        if (Online) return false;
+
         // Saving a dead character would store 0 HP at the death spot; finish the respawn first
         // (the XP penalty was already applied in TriggerDeath, so it can't be dodged by quitting).
         if (_isDead) Respawn();
@@ -3051,6 +3171,7 @@ public class WorldScreen : Screen
 
     private void TryEquip(int idx)
     {
+        if (Online) { AddFloatText(L("mono.world.online_unavailable"), Theme.ForegroundDim); return; }
         var items = _player.Inventory.Items;
         if (idx < 0 || idx >= items.Count) return;
         if (items[idx] is not EquipmentItem eq) return;
@@ -3071,6 +3192,7 @@ public class WorldScreen : Screen
 
     private void TryUnequip(string slot)
     {
+        if (Online) { AddFloatText(L("mono.world.online_unavailable"), Theme.ForegroundDim); return; }
         EquipmentItem? item = slot switch
         {
             EquipmentType.Weapon    => _player.WeaponSlot,

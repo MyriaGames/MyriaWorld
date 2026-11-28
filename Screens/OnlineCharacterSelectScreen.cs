@@ -10,8 +10,8 @@ namespace Myria.Mono.Screens;
 /// <summary>
 /// SV5: the characters on the joined Mono realm (<see cref="ServerApiService.Characters"/>), shown
 /// after joining it in <see cref="RealmSelectScreen"/>. New opens <see cref="CharacterCreationScreen"/>
-/// in online mode (the realm builds the character); Delete asks the realm. Play stays disabled until
-/// the realm runs the world (P2). Requests run as Tasks polled from <see cref="Update"/>, like the
+/// in online mode (the realm builds the character); Delete asks the realm; Play enters the realm's
+/// world (P2, through <see cref="LoadingScreen.Online"/>). Requests run as Tasks polled from <see cref="Update"/>, like the
 /// other online screens.
 /// </summary>
 public class OnlineCharacterSelectScreen : Screen
@@ -45,6 +45,10 @@ public class OnlineCharacterSelectScreen : Screen
     private MouseState    _prevMouse;
     private KeyboardState _prevKb;
 
+    /// <summary>A message for the next time this screen appears: why the world was left (kicked,
+    /// connection lost) or why entering it failed. Set by the screens on top of it before going back.</summary>
+    public static string? PendingNotice { get; set; }
+
     private bool Busy => _deleteTask is not null || _refreshTask is not null;
     private bool CanCreate => _characters.Count < UserAccount.MaxCharacters;
 
@@ -59,6 +63,11 @@ public class OnlineCharacterSelectScreen : Screen
         _prevMouse = Mouse.GetState();
         _prevKb    = Keyboard.GetState();
         Reload(keepName: _selected >= 0 && _selected < _characters.Count ? _characters[_selected].Name : null);
+        if (PendingNotice is { } notice)
+        {
+            PendingNotice = null;
+            ShowError(notice);
+        }
     }
 
     private void Reposition()
@@ -119,6 +128,7 @@ public class OnlineCharacterSelectScreen : Screen
                 if (Pressed(kb, Keys.Up)   && _selected > 0)                     { _selected--; ClampScroll(); }
                 if (Pressed(kb, Keys.Down) && _selected < _characters.Count - 1) { _selected++; ClampScroll(); }
                 if (Pressed(kb, Keys.Delete) && _selected >= 0) PromptDelete();
+                if (Pressed(kb, Keys.Enter)  && _selected >= 0) Play();
             }
 
             int wheel = ms.ScrollWheelValue - _prevMouse.ScrollWheelValue;
@@ -186,7 +196,10 @@ public class OnlineCharacterSelectScreen : Screen
         {
             int ci = vi + _scroll;
             if (ci >= _characters.Count) break;
-            if (CardRect(vi).Contains(pos)) { _selected = ci; return; }
+            if (!CardRect(vi).Contains(pos)) continue;
+            if (_selected == ci) Play();   // second click on the selected card plays
+            else _selected = ci;
+            return;
         }
 
         if (UpArrowRect().Contains(pos))   Scroll(-1);
@@ -194,10 +207,19 @@ public class OnlineCharacterSelectScreen : Screen
         if (NewRect().Contains(pos))       GoCreate();
         if (DeleteRect().Contains(pos) && _selected >= 0) PromptDelete();
         if (BackRect().Contains(pos))      ScreenManager.Instance.GoBack();
-        // Play is shown but disabled until P2.
+        if (PlayRect().Contains(pos) && _selected >= 0) Play();
     }
 
     // ── Actions ───────────────────────────────────────────────────────────────
+
+    /// <summary>Enters the realm's world with the selected character (P2): the loading screen loads
+    /// the game data, opens the game connection and enters.</summary>
+    private void Play()
+    {
+        if (Busy || _selected < 0 || _selected >= _characters.Count) return;
+        _message = "";
+        ScreenManager.Instance.Navigate(LoadingScreen.Online(_characters[_selected].Name));
+    }
 
     private void GoCreate()
     {
@@ -296,11 +318,11 @@ public class OnlineCharacterSelectScreen : Screen
         string status; Color statusColor;
         if (_deleting is not null)    { status = LF("mono.online.deleting", _deleting); statusColor = Theme.GoldSoft; }
         else if (_message.Length > 0) { status = _message; statusColor = _messageColor; }
-        else                          { status = L("mono.online.play_soon"); statusColor = Theme.ForegroundDim; }
+        else                          { status = ""; statusColor = Theme.ForegroundDim; }
         Gfx.Text(sb, Assets.FontSmall, Assets.SafeString(status), new Vector2(_px + ListX, msgY), statusColor);
 
         Gfx.Rect(sb, _px + 20, _py + PanH - 78, PanW - 40, 1, Theme.Gold * 0.3f);
-        DrawButton(sb, PlayRect(),   L("mono.select.play"),   false);
+        DrawButton(sb, PlayRect(),   L("mono.select.play"),   !Busy && _selected >= 0);
         DrawButton(sb, NewRect(),    L("mono.select.new"),    !Busy && CanCreate);
         DrawButton(sb, DeleteRect(), L("mono.select.delete"), !Busy && _selected >= 0);
         DrawButton(sb, BackRect(),   L("mono.realm.back"),    !Busy);

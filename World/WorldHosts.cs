@@ -1,0 +1,196 @@
+using System.Collections.Concurrent;
+using System.Numerics;
+using Microsoft.AspNetCore.SignalR.Client;
+using Myria.Lib.Core.Entities.Characters;
+using Myria.Lib.Core.Entities.Maps;
+using Myria.Lib.Core.Entities.Monsters;
+using Myria.Lib.Core.Entities.Skills;
+using Myria.Mono.Lib.Monsters;
+using Myria.Mono.Lib.Navigation;
+using Myria.Mono.Lib.Net;
+using Myria.Mono.Lib.Simulation;
+using Myria.Mono.Services;
+
+namespace Myria.Mono.World;
+
+/// <summary>
+/// What <see cref="Screens.WorldScreen"/> plays through (option A): the world simulation's host.
+/// Offline it's <see cref="LocalWorldHost"/>, the shared <see cref="WorldSim"/> running in-process;
+/// online it's <see cref="RemoteWorldHost"/>, which sends intents to the Mono realm and mirrors its
+/// world. The screen sends intents, reads <see cref="Player"/> and monsters, and presents
+/// <see cref="DrainEvents"/>; it doesn't know which one it has.
+/// </summary>
+public interface IWorldHost : IDisposable
+{
+    SimPlayer Player { get; }
+    bool IsOnline { get; }
+    /// <summary>The world's clock online (the realm's); null offline, where the screen runs its own.</summary>
+    WorldClock? Clock { get; }
+    IReadOnlyList<Waypoint> Waypoints { get; }
+
+    IReadOnlyList<SimMonster> MonstersOnFace(int face);
+    void SetMoveDirection(Vector2 direction);
+    void SetTarget(SimMonster? target);
+    void StartAutoAttack();
+    void StopAutoAttack();
+    /// <summary>Online the realm answers later: refusals arrive as <see cref="SkillRefusedEvent"/>.</summary>
+    SkillUse UseSkill(Skill skill);
+    /// <summary>Online the realm answers later: refusals arrive as <see cref="TravelRefusedEvent"/>.</summary>
+    TravelResult TravelTo(int roomId);
+    /// <summary>Respawn a dead player at its nearest discovered waypoint.</summary>
+    void Respawn();
+    void Tick(float dt);
+    IReadOnlyList<SimEvent> DrainEvents();
+}
+
+/// <summary>Offline play: the shared simulation, in-process, with the local player as its only player.</summary>
+public sealed class LocalWorldHost : IWorldHost
+{
+    private readonly WorldSim _sim;
+    private readonly int _id;
+
+    public LocalWorldHost(WorldSim sim, int playerId, Character character, Vector2 start, IEnumerable<int> discoveredWaypoints)
+    {
+        _sim = sim;
+        _id  = playerId;
+        Player = sim.AddPlayer(playerId, character, start, discoveredWaypoints);
+    }
+
+    public SimPlayer Player { get; }
+    public bool IsOnline => false;
+    public WorldClock? Clock => null;
+    public IReadOnlyList<Waypoint> Waypoints => _sim.WorldWaypoints;
+
+    public IReadOnlyList<SimMonster> MonstersOnFace(int face) => _sim.MonstersOnFace(face);
+    public void SetMoveDirection(Vector2 direction) => _sim.SetMoveDirection(_id, direction);
+    public void SetTarget(SimMonster? target) => _sim.SetTarget(_id, target);
+    public void StartAutoAttack() => _sim.StartAutoAttack(_id);
+    public void StopAutoAttack() => _sim.StopAutoAttack(_id);
+    public SkillUse UseSkill(Skill skill) => _sim.UseSkill(_id, skill);
+    public TravelResult TravelTo(int roomId) => _sim.TravelTo(_id, roomId);
+    public void Respawn() => _sim.RespawnAtNearestWaypoint(_id);
+    public void Tick(float dt) => _sim.Tick(dt);
+    public IReadOnlyList<SimEvent> DrainEvents() => _sim.DrainEvents();
+    public void Dispose() { }
+}
+
+/// <summary>
+/// Online play (P2): the Mono realm runs the world. Intents go over the game connection; what the
+/// realm sends is queued from SignalR's threads and applied to a <see cref="WorldReplica"/> on the
+/// game thread in <see cref="Tick"/>. The world never pauses here (user decision 2026-11-28).
+/// </summary>
+public sealed class RemoteWorldHost : IWorldHost
+{
+    private readonly HubConnection _hub;
+    private readonly WorldReplica _replica;
+    private readonly ConcurrentQueue<Action> _inbox = new();
+    private readonly List<IDisposable> _subscriptions = new();
+    private bool _disposed;
+
+    public RemoteWorldHost(OnlineSession session, NavMesh mesh, Character character, int playerId,
+                           Func<int, Room?> roomById, Func<Character, Room, bool> canEnter, Func<int, Monster?> monsterTemplate)
+    {
+        _hub = session.Connection;
+        var e = session.Entered;
+        _replica = new WorldReplica(mesh, roomById, canEnter, monsterTemplate, Myria.Mono.Lib.Navigation.Waypoints.Build(mesh),
+            playerId, character, new Vector2(e.X, e.Z), e.TimeOfDay);
+
+        _subscriptions.Add(_hub.On<WorldSnapshot>(WorldHubNames.Snapshot, s => _inbox.Enqueue(() => _replica.ApplySnapshot(s))));
+        _subscriptions.Add(_hub.On<NetEvent[]>(WorldHubNames.Events, evs => _inbox.Enqueue(() => _replica.ApplyEvents(evs))));
+        _subscriptions.Add(_hub.On<string>(WorldHubNames.Character, json => _inbox.Enqueue(() => _replica.ApplyCharacter(json))));
+        _subscriptions.Add(_hub.On<string>(WorldHubNames.Kicked, reason =>
+            _inbox.Enqueue(() => _replica.AddLocalEvent(new DisconnectedEvent(playerId, reason)))));
+        _hub.Closed += OnClosed;
+    }
+
+    private Task OnClosed(Exception? _)
+    {
+        if (!_disposed) _inbox.Enqueue(() => _replica.AddLocalEvent(new DisconnectedEvent(_replica.Player.Id, null)));
+        return Task.CompletedTask;
+    }
+
+    public SimPlayer Player => _replica.Player;
+    public bool IsOnline => true;
+    public WorldClock? Clock => _replica.Clock;
+    public IReadOnlyList<Waypoint> Waypoints => _replica.Waypoints;
+
+    public IReadOnlyList<SimMonster> MonstersOnFace(int face) => _replica.MonstersOnFace(face);
+
+    public void SetMoveDirection(Vector2 direction)
+    {
+        if (_replica.SetMoveDirection(direction) is { } input) Send(WorldHubNames.Input, input);
+    }
+
+    public void SetTarget(SimMonster? target)
+    {
+        _replica.SetTarget(target);
+        Send(WorldHubNames.SetTarget, target?.Id);
+    }
+
+    public void StartAutoAttack() => Send(WorldHubNames.StartAutoAttack);   // the next snapshot shows it
+    public void StopAutoAttack()  => Send(WorldHubNames.StopAutoAttack);
+
+    public SkillUse UseSkill(Skill skill)
+    {
+        Ask(WorldHubNames.UseSkill, skill.Id, answer =>
+        {
+            if (Enum.TryParse<SkillUse>(answer, out var r) && r is not (SkillUse.Cast or SkillUse.Queued))
+                _replica.AddLocalEvent(new SkillRefusedEvent(Player.Id, r));
+        });
+        return SkillUse.Cast;   // the realm decides; a refusal comes back as an event
+    }
+
+    public TravelResult TravelTo(int roomId)
+    {
+        Ask(WorldHubNames.TravelTo, roomId, answer =>
+        {
+            if (Enum.TryParse<TravelResult>(answer, out var r) && r != TravelResult.Travelled)
+                _replica.AddLocalEvent(new TravelRefusedEvent(Player.Id, r));
+        });
+        return TravelResult.Travelled;   // the realm decides; the trip shows up in the next snapshot
+    }
+
+    public void Respawn() => Send(WorldHubNames.Respawn);
+
+    public void Tick(float dt)
+    {
+        while (_inbox.TryDequeue(out var apply)) apply();
+        _replica.Tick(dt);
+    }
+
+    public IReadOnlyList<SimEvent> DrainEvents() => _replica.DrainEvents();
+
+    /// <summary>Fire-and-forget intent; a failed send means the connection is going away, which
+    /// <see cref="HubConnection.Closed"/> reports.</summary>
+    private void Send(string method, object? arg = null)
+    {
+        if (_disposed) return;
+        var task = arg is null ? _hub.SendAsync(method) : _hub.SendAsync(method, arg);
+        task.ContinueWith(t => CrashLogService.Write($"RemoteWorldHost: {method}", t.Exception!),
+                          TaskContinuationOptions.OnlyOnFaulted);
+    }
+
+    /// <summary>An intent the realm answers; the answer is handled on the game thread.</summary>
+    private void Ask(string method, object arg, Action<string> onAnswer)
+    {
+        if (_disposed) return;
+        _hub.InvokeAsync<string>(method, arg).ContinueWith(t =>
+        {
+            if (t.IsCompletedSuccessfully) _inbox.Enqueue(() => onAnswer(t.Result));
+        });
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _hub.Closed -= OnClosed;
+        foreach (var s in _subscriptions) s.Dispose();
+        // Leaving saves the character on the realm; the connection is closed afterwards.
+        _ = Task.Run(async () =>
+        {
+            try { await _hub.InvokeAsync(WorldHubNames.LeaveWorld); } catch { /* closing anyway */ }
+            await _hub.DisposeAsync();
+        });
+    }
+}

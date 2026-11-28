@@ -16,6 +16,15 @@ public class LoadingScreen : Screen
     // ── Mode B: load from file (SC2) ─────────────────────────────────────────
     private readonly string? _loadName;
 
+    // ── Mode C: online (P2): enter the joined Mono realm's world with this character ──
+    private string? _onlineName;
+    private OnlineSession? _session;
+
+    /// <summary>Online path: loads the game data, opens the game connection to the joined realm and
+    /// enters its world with <paramref name="characterName"/>. On failure it returns to the online
+    /// character list with the reason.</summary>
+    public static LoadingScreen Online(string characterName) => new((Character?)null, false) { _onlineName = characterName };
+
     // ── Resolved after background task ────────────────────────────────────────
     private Character? _player;
 
@@ -59,6 +68,12 @@ public class LoadingScreen : Screen
 
     public override void OnEnter()
     {
+        if (_onlineName != null)
+        {
+            Task.Run(EnterOnlineAsync);
+            return;
+        }
+
         if (WorldDataService.IsLoaded && _loadName == null)
         {
             // Game data already loaded (e.g. re-entering from world) — skip background task
@@ -103,17 +118,64 @@ public class LoadingScreen : Screen
         });
     }
 
+    private async Task EnterOnlineAsync()
+    {
+        try
+        {
+            if (!WorldDataService.IsLoaded) WorldDataService.Load();
+            var outcome = await RealmWorldConnection.EnterAsync(_onlineName!);
+            if (outcome.Session is not { } session)
+            {
+                _errorMessage = WorldDataService.Localize(outcome.Error switch
+                {
+                    Lib.Net.EnterWorldErrors.Banned         => "mono.online.err.banned",
+                    Lib.Net.EnterWorldErrors.NotFound       => "mono.online.enter.not_found",
+                    Lib.Net.EnterWorldErrors.AlreadyInWorld => "mono.online.enter.already_in_world",
+                    _                                       => "mono.online.enter.failed",
+                });
+                _failed = true;
+                return;
+            }
+
+            var character = Lib.Characters.CharacterJson.Deserialize(session.Entered.CharacterJson ?? "");
+            if (character is null)
+            {
+                await session.Connection.DisposeAsync();   // the realm keeps its own copy untouched
+                _errorMessage = WorldDataService.Localize("mono.online.enter.failed");
+                _failed = true;
+                return;
+            }
+            _player  = character;
+            _session = session;
+            _done    = true;
+        }
+        catch (Exception ex)
+        {
+            CrashLogService.Write("LoadingScreen: entering the realm", ex);
+            _errorMessage = WorldDataService.Localize("mono.online.enter.failed");
+            _failed = true;
+        }
+    }
+
     public override void Update(GameTime gt)
     {
         _spinnerAngle += (float)gt.ElapsedGameTime.TotalSeconds * 2.5f;
 
         if (_done)
         {
-            ScreenManager.Instance.NavigateReplace(new WorldScreen(_player!));
+            ScreenManager.Instance.NavigateReplace(new WorldScreen(_player!, _session));
             return;
         }
 
-        if (_failed || Keyboard.GetState().IsKeyDown(Keys.Escape))
+        if (_failed && _onlineName != null)
+        {
+            OnlineCharacterSelectScreen.PendingNotice = _errorMessage;
+            ScreenManager.Instance.GoBack();
+            return;
+        }
+
+        // Online, Escape can't abandon a connection that may be opening; it finishes or fails first.
+        if (_failed || (_onlineName == null && Keyboard.GetState().IsKeyDown(Keys.Escape)))
             ScreenManager.Instance.GoBack();
     }
 
