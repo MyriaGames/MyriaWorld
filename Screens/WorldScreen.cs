@@ -1309,6 +1309,7 @@ public class WorldScreen : Screen
         _effect.Projection = proj;
         _lastView = view;
         _lastProj = proj;
+        _weather.ApplyFog(_effect);   // distance fog from the weather; fades into SkyColor
 
         // Navmesh floor
         _navRenderer.Draw(gd, _effect);

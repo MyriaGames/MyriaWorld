@@ -176,6 +176,7 @@ public sealed class WorldMapOverlay : IDisposable
         var savedView  = effect.View;
         var savedProj  = effect.Projection;
         var savedWorld = effect.World;
+        var savedFog   = effect.FogEnabled;   // the 3D view's weather fog must not grey out the map
 
         gd.SetRenderTarget(rt);
         gd.Clear(new Color(12, 10, 18));
@@ -191,6 +192,7 @@ public sealed class WorldMapOverlay : IDisposable
             new Vector3(0f,   0f, -1f));
         effect.Projection = Matrix.CreateOrthographic(_spanX, _spanZ, 0f, 200f);
         effect.World      = Matrix.Identity;
+        effect.FogEnabled = false;
 
         gd.SetVertexBuffer(_vb);
         gd.Indices = _ib;
@@ -209,6 +211,7 @@ public sealed class WorldMapOverlay : IDisposable
         effect.View          = savedView;
         effect.Projection    = savedProj;
         effect.World         = savedWorld;
+        effect.FogEnabled    = savedFog;
 
         _bg      = rt;
         _bgDirty = false;
