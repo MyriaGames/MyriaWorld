@@ -13,6 +13,7 @@ using Myria.Lib.Core.Systems;
 using Myria.Lib.Core.Systems.Enums;
 using Myria.Lib.Core.Systems.Events;
 using Myria.Mono.Actions;
+using Myria.Mono.Lib.Actions;
 using Myria.Mono.Lib.Net;
 using Myria.Mono.Services;
 using Myria.Mono.UI;
@@ -270,11 +271,10 @@ public class WorldScreen : Screen
         _spawnZones.Build(gd, _navMesh, _heights, _spawnLayout);
         (_decoVerts, _decoIdx, _buildings, _waypoints) = WorldDecorationSpawner.Build(_navMesh, _heights);
 
-        // Online, the realm owns the character: non-combat actions come with P4 and are refused
-        // until then (the screen also says so before even trying).
-        _actions = Online
-            ? new OnlineUnavailableActions()
-            : new LocalGameActions(_player, () => _currentRoom?.Id, IsNpcInRange,
+        // Offline, actions run here on the local character (online: RemoteGameActions, set up
+        // with the world host below).
+        if (!Online)
+            _actions = new LocalGameActions(_player, () => _currentRoom?.Id, IsNpcInRange,
                 isInCombat: () => _monsters.Any(m => m.State == MonsterAiState.Aggroed));
 
         // Offline progress (local file). Online the realm keeps position and waypoints; the map's
@@ -307,10 +307,13 @@ public class WorldScreen : Screen
         {
             // Online: the realm placed the character; it runs the world, this mirrors it.
             start = new System.Numerics.Vector2(session.Entered.X, session.Entered.Z);
-            _host = new RemoteWorldHost(session, _navMesh, _player, LocalPlayerId,
+            var remote = new RemoteWorldHost(session, _navMesh, _player, LocalPlayerId,
                 roomById:        WorldDataService.GetRoom,
                 canEnter:        WorldDataService.CanEnter,
                 monsterTemplate: id => MonsterService.GetMonsterById(id));
+            _host = remote;
+            // P4: actions go to the realm, which runs the same rules on the character it holds.
+            _actions = new RemoteGameActions(remote);
         }
         else
         {
@@ -512,7 +515,6 @@ public class WorldScreen : Screen
         if ((KeyBinding.WasJustPressed(kb, _prevKb, kbb.Interact) || WasKeyJustPressed(kb, Keys.E))
             && _nearbyNpc != null && !_showPause && !_showInventory && _npcDialog == null)
         {
-            if (Online) { AddFloatText(L("mono.world.online_unavailable"), Theme.ForegroundDim); _prevKb = kb; return; }
             _npcDialog = _nearbyNpc;
             _npcDialogFeedback = "";
             _prevKb = kb; return;
@@ -1027,7 +1029,6 @@ public class WorldScreen : Screen
 
     private void HandleGather()
     {
-        if (Online) { AddFloatText(L("mono.world.online_unavailable"), Theme.ForegroundDim); return; }
         if (_nearbyNode == null) return;
 
         if (_nearbyNode.IsDepleted)
@@ -3247,7 +3248,6 @@ public class WorldScreen : Screen
 
     private void TryEquip(int idx)
     {
-        if (Online) { AddFloatText(L("mono.world.online_unavailable"), Theme.ForegroundDim); return; }
         var items = _player.Inventory.Items;
         if (idx < 0 || idx >= items.Count) return;
         if (items[idx] is not EquipmentItem eq) return;
@@ -3268,7 +3268,6 @@ public class WorldScreen : Screen
 
     private void TryUnequip(string slot)
     {
-        if (Online) { AddFloatText(L("mono.world.online_unavailable"), Theme.ForegroundDim); return; }
         EquipmentItem? item = slot switch
         {
             EquipmentType.Weapon    => _player.WeaponSlot,

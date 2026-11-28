@@ -1,21 +1,7 @@
 using Myria.Lib.Core.Models.Dto;
-
+using Myria.Mono.Lib.Actions;
 namespace Myria.Mono.Actions;
 
-/// <summary>Result for actions the server answers with a plain bool (quests, unequip, class/job).</summary>
-public sealed record GameActionResult(bool Success, string? Reason = null)
-{
-    public static readonly GameActionResult Ok = new(true);
-    public static GameActionResult Fail(string reason) => new(false, reason);
-}
-
-/// <summary>
-/// An item the player picked in the UI: its id (what the server's hub methods take) plus where it
-/// sat in the inventory. Ids aren't unique — e.g. two copies of a sword at different upgrade
-/// levels share one — so the local backend uses <see cref="InventoryIndex"/> when the item there
-/// still has this id, and only falls back to the first item with the id otherwise.
-/// </summary>
-public readonly record struct ItemRef(string Id, int InventoryIndex = -1);
 
 /// <summary>
 /// Every non-combat action that changes the character's persistent state (TODO / SERVER_MODEL.md:

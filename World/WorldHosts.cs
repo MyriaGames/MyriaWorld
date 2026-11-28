@@ -156,6 +156,30 @@ public sealed class RemoteWorldHost : IWorldHost
 
     public void Respawn() => Send(WorldHubNames.Respawn);
 
+    /// <summary>
+    /// A non-combat action on the realm (P4). The realm's changed character is copied in on the
+    /// game thread first, so whoever handles the result already sees the new state. A lost
+    /// connection answers <paramref name="unreachable"/>.
+    /// </summary>
+    public async Task<T> ActAsync<T>(string method, T unreachable, params object?[] args)
+    {
+        if (_disposed) return unreachable;
+        ActionReply<T> reply;
+        try { reply = await _hub.InvokeCoreAsync<ActionReply<T>>(method, args); }
+        catch (Exception ex)
+        {
+            CrashLogService.Write($"RemoteWorldHost: {method}", ex);
+            return unreachable;
+        }
+        if (reply.CharacterJson is { } json)
+        {
+            var applied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _inbox.Enqueue(() => { _replica.ApplyCharacter(json); applied.SetResult(); });
+            await applied.Task;
+        }
+        return reply.Result;
+    }
+
     public void Tick(float dt)
     {
         while (_inbox.TryDequeue(out var apply)) apply();
