@@ -108,7 +108,7 @@ Recommended approach — keep it structurally scalable, not necessarily fast on 
 | MP2 | Chat (global/room/party/guild/whisper) | ✅ Done | P4: say (players in sight), party, global, whisper over the Mono realm's hub; `UI/ChatOverlay` + `Services/ChatCommands`. No guild channel until guilds (MP7). |
 | MP3 | Parties (invite/kick/leader) | ✅ Done | P4: realm `World/Parties` (classic rules, up to 5), party frames, invite prompt, `/invite /accept /decline /leave /kick /leader`. |
 | MP4 | Group combat | ✅ Done | P3+P4, open world: players fight the same realm-run monsters; Lib's aggro rule per monster (threat: +1 attack, +1+AggroModifier skill, +0.5 poison tick); every player with threat on the monster's face gets full XP, quest credit and an own loot roll, fallen ones quest credit only. Parties (P4): members on the face share kill credit, AllAllies heals and buffs reach members nearby. A loot master waits for trading (MP5). |
-| MP5 | Player-to-player trade | ⬜ Not Started | Mirrors `Page_Trade`/`TradeCommands`. |
+| MP5 | Player-to-player trade | ✅ Done | Mono realm: `/trade name` (within 15 units), trade window (`UI/TradeOverlay`: own offer, partner's offer, bags, coin buttons, Ready/Cancel), the classic flow (propose, accept, offer, both ready, swap). Rules in Mono.Lib `Trading/TradeRules`: equipment changes hands as the piece (upgrades and quality kept), stackables by id and amount, coins 1:1, everything re-checked at the swap; both sides saved at once. |
 | MP6 | Player shops | ⬜ Not Started | Mirrors `Page_PlayerShop`/`ShopCommands`. |
 | MP7 | Guilds | ⬜ Not Started | Mirrors `Page_Guild`/`GuildCommands`. |
 | MP8 | Friends / blocks | ⬜ Not Started | Mirrors `Page_Friends`/`Page_AddFriend`/`SocialCommands`. |

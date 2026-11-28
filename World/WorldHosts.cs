@@ -5,6 +5,7 @@ using Myria.Lib.Core.Entities.Characters;
 using Myria.Lib.Core.Entities.Maps;
 using Myria.Lib.Core.Entities.Monsters;
 using Myria.Lib.Core.Entities.Skills;
+using Myria.Mono.Lib.Actions;
 using Myria.Mono.Lib.Monsters;
 using Myria.Mono.Lib.Navigation;
 using Myria.Mono.Lib.Net;
@@ -112,6 +113,8 @@ public sealed class RemoteWorldHost : IWorldHost
             _inbox.Enqueue(() => _replica.AddLocalEvent(new DisconnectedEvent(playerId, reason)))));
         _subscriptions.Add(_hub.On<ChatLine>(WorldHubNames.Chat, line => _inbox.Enqueue(() => _chat.Add(line))));
         _subscriptions.Add(_hub.On<string>(WorldHubNames.PartyInvite, from => _inbox.Enqueue(() => PendingInvite = from)));
+        _subscriptions.Add(_hub.On<string>(WorldHubNames.TradeInvite, from => _inbox.Enqueue(() => PendingTrade = from)));
+        _subscriptions.Add(_hub.On<TradeState?>(WorldHubNames.Trade, state => _inbox.Enqueue(() => Trade = state)));
         _hub.Closed += OnClosed;
     }
 
@@ -199,6 +202,28 @@ public sealed class RemoteWorldHost : IWorldHost
         PendingInvite = null;
         Send(accept ? WorldHubNames.AcceptPartyInvite : WorldHubNames.DeclinePartyInvite);
     }
+
+    // ── Trading (MP5) ─────────────────────────────────────────────────────────
+
+    /// <summary>The running trade as the realm last sent it, or null.</summary>
+    public TradeState? Trade { get; private set; }
+
+    /// <summary>Who proposed a trade and is waiting for an answer, or null.</summary>
+    public string? PendingTrade { get; private set; }
+
+    public void ProposeTrade(string name) => Send(WorldHubNames.ProposeTrade, name);
+
+    public void AnswerTrade(bool accept)
+    {
+        PendingTrade = null;
+        Send(accept ? WorldHubNames.AcceptTrade : WorldHubNames.DeclineTrade);
+    }
+
+    public void OfferTradeItem(ItemRef item, int quantity) => SendMany(WorldHubNames.OfferTradeItem, item, quantity);
+    public void RemoveTradeLine(int index) => Send(WorldHubNames.RemoveTradeLine, index);
+    public void SetTradeGold(long bronze) => Send(WorldHubNames.SetTradeGold, bronze);
+    public void ReadyTrade() => Send(WorldHubNames.ReadyTrade);
+    public void CancelTrade() => Send(WorldHubNames.CancelTrade);
 
     private void SendMany(string method, params object?[] args)
     {

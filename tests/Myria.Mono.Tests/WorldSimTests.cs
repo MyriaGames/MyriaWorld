@@ -408,7 +408,7 @@ public class WorldSimTests
         sim.SetTarget(1, m);
         sim.StartAutoAttack(1);
         var kill = Assert.Single(TickFor(sim, 5f).OfType<MonsterKilledEvent>());
-        Assert.Equal(1, kill.Reward.Dropped.Count);
+        Assert.Single(kill.Reward.Dropped);
 
         var drop = Assert.Single(sim.DropsOf(1));
         Assert.Equal(killedAt, drop.Position);

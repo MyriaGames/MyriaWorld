@@ -100,10 +100,13 @@ public static class WorldDataService
         return AsciiSafe(raw);
     }
 
-    public static string GetItemName(Myria.Lib.Core.Entities.Items.Item item)
+    public static string GetItemName(Myria.Lib.Core.Entities.Items.Item item) => GetItemName(item.Name);
+
+    /// <summary>An item's display name from its name key (what trade lines carry).</summary>
+    public static string GetItemName(string nameKey)
     {
-        if (_locale.TryGetValue(item.Name, out var s) && s.Length > 0) return AsciiSafe(s);
-        string raw = item.Name.StartsWith("item.") ? item.Name[5..] : item.Name;
+        if (_locale.TryGetValue(nameKey, out var s) && s.Length > 0) return AsciiSafe(s);
+        string raw = nameKey.StartsWith("item.") ? nameKey[5..] : nameKey;
         return string.Join(" ", raw.Split('_').Select(w => w.Length > 0 ? char.ToUpper(w[0]) + w[1..] : w));
     }
 

@@ -31,6 +31,7 @@ public class ChatCommandsTests
     [InlineData("/invite Brom", ChatCommandKind.Invite, "Brom")]
     [InlineData("/kick Brom extra words", ChatCommandKind.Kick, "Brom")]
     [InlineData("/leader Aria", ChatCommandKind.MakeLeader, "Aria")]
+    [InlineData("/trade Brom", ChatCommandKind.Trade, "Brom")]
     [InlineData("/accept", ChatCommandKind.Accept, null)]
     [InlineData("/decline", ChatCommandKind.Decline, null)]
     [InlineData("/leave", ChatCommandKind.LeaveParty, null)]

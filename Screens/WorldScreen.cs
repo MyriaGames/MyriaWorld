@@ -63,6 +63,8 @@ public class WorldScreen : Screen
     private bool _chatSwallow;          // hide Enter/Escape from the game until released
     private string? _lastWhisperFrom;   // for /r
     private Rectangle _inviteAccept, _inviteDecline;
+    private Rectangle _tradeAccept, _tradeDecline;
+    private readonly Myria.Mono.UI.TradeOverlay _tradeWindow = new();
     /// <summary>The movement the player holds this frame; online it's sent once at the end of the
     /// frame, so it drops to zero whenever a menu takes the input.</summary>
     private System.Numerics.Vector2 _moveIntent;
@@ -459,6 +461,8 @@ public class WorldScreen : Screen
             _chat.Update(dt);
             if (HandleInviteClick(ms)) { _prevMouse = ms; _prevKb = kb; return; }
             if (HandleChatKeys(kb)) kb = default;   // typing: the game sees no keys
+            // The trade window blocks gameplay input while open (the world goes on).
+            if (_remote.Trade is { } trade) { HandleTradeWindow(trade, ms, kb); _prevMouse = ms; _prevKb = kb; return; }
         }
 
         // Quest talking screen — advance/cancel its own way, block everything else while a line
@@ -826,7 +830,8 @@ public class WorldScreen : Screen
     // ── Chat and parties (P4, online only) ────────────────────────────────────
 
     private bool AnyPanelOpen => _npcDialog != null || _showInventory || _showPause || _dialogueOverlay.IsOpen
-                              || _worldMap.IsOpen || _fastTravel.IsOpen || _questLogOverlay.IsOpen;
+                              || _worldMap.IsOpen || _fastTravel.IsOpen || _questLogOverlay.IsOpen
+                              || _remote?.Trade != null;
 
     /// <summary>Enter opens the chat box and sends; Escape closes it. True while the game must not
     /// see the keyboard (typing, or the Enter/Escape that just closed the box is still held).</summary>
@@ -873,6 +878,7 @@ public class WorldScreen : Screen
             case ChatCommandKind.LeaveParty: _remote.LeaveParty(); break;
             case ChatCommandKind.Kick:       _remote.KickFromParty(cmd.Target!); break;
             case ChatCommandKind.MakeLeader: _remote.MakePartyLeader(cmd.Target!); break;
+            case ChatCommandKind.Trade:      _remote.ProposeTrade(cmd.Target!); break;
             case ChatCommandKind.Help:
                 foreach (var help in L("mono.chat.help").Split('|')) _chat.Add(help, ChatSystemColor);
                 break;
@@ -889,7 +895,12 @@ public class WorldScreen : Screen
         switch (line.Channel)
         {
             case ChatChannels.System:
-                _chat.Add(LF($"mono.chat.{line.Code}", (line.Args ?? []).Cast<object>().ToArray()), ChatSystemColor);
+                var args = (line.Args ?? []).Cast<object>().ToArray();
+                // A trade refusal's argument is a TradeRules reason: worded here too.
+                if (line.Code is ChatCodes.TradeFailed or ChatCodes.TradeRefused && args.Length > 0)
+                    args[0] = L($"mono.trade.reason.{args[0]}");
+                _chat.Add(LF($"mono.chat.{line.Code}", args), ChatSystemColor);
+                if (line.Code == ChatCodes.TradeDone) AudioService.Play(Sfx.PickUp, 0.6f);
                 break;
             case ChatChannels.Party:
                 _chat.Add(LF("mono.chat.line_party", from, line.Text), new Color(120, 180, 255));
@@ -940,34 +951,85 @@ public class WorldScreen : Screen
 
     private void DrawInvitePrompt(SpriteBatch sb)
     {
-        if (_remote?.PendingInvite is not { } from) { _inviteAccept = _inviteDecline = Rectangle.Empty; return; }
-        string text = Assets.SafeString(LF("mono.party.invited", from));
+        (_inviteAccept, _inviteDecline) = _remote?.PendingInvite is { } from
+            ? DrawPrompt(sb, LF("mono.party.invited", from), 150, L("mono.party.accept"), L("mono.party.decline"))
+            : (Rectangle.Empty, Rectangle.Empty);
+        (_tradeAccept, _tradeDecline) = _remote?.PendingTrade is { } trader && _remote.Trade == null
+            ? DrawPrompt(sb, LF("mono.trade.invited", trader), 244, L("mono.trade.accept"), L("mono.party.decline"))
+            : (Rectangle.Empty, Rectangle.Empty);
+    }
+
+    /// <summary>A question with two buttons, centred at <paramref name="y"/>; returns the buttons.</summary>
+    private (Rectangle Yes, Rectangle No) DrawPrompt(SpriteBatch sb, string question, int y, string yes, string no)
+    {
+        string text = Assets.SafeString(question);
         var font = Assets.FontNormal;
         var size = font.MeasureString(text);
         int w = Math.Max((int)size.X + 32, 300), h = 84;
-        int x = (_sw - w) / 2, y = 150;
+        int x = (_sw - w) / 2;
         Gfx.Rect(sb, x, y, w, h, Theme.PanelDark * 0.95f);
         Gfx.Border(sb, new Rectangle(x, y, w, h), Theme.Gold);
         Gfx.Text(sb, font, text, new Vector2(x + (w - size.X) / 2f, y + 10), Theme.Foreground);
 
-        _inviteAccept  = new Rectangle(x + w / 2 - 130, y + 44, 120, 30);
-        _inviteDecline = new Rectangle(x + w / 2 + 10,  y + 44, 120, 30);
-        foreach (var (r, label) in new[] { (_inviteAccept, L("mono.party.accept")), (_inviteDecline, L("mono.party.decline")) })
+        var accept  = new Rectangle(x + w / 2 - 130, y + 44, 120, 30);
+        var decline = new Rectangle(x + w / 2 + 10,  y + 44, 120, 30);
+        foreach (var (r, label) in new[] { (accept, yes), (decline, no) })
         {
             Gfx.Rect(sb, r, Theme.NavHover);
             Gfx.Border(sb, r, Theme.Gold);
             Gfx.TextCentered(sb, Assets.FontSmall, label, r, Theme.Foreground);
         }
+        return (accept, decline);
     }
 
     private bool HandleInviteClick(MouseState ms)
     {
-        if (_remote?.PendingInvite == null) return false;
+        if (_remote == null) return false;
         bool clicked = ms.LeftButton == ButtonState.Released && _prevMouse.LeftButton == ButtonState.Pressed;
         if (!clicked) return false;
-        if (_inviteAccept.Contains(ms.Position))  { _remote.AnswerInvite(true);  return true; }
-        if (_inviteDecline.Contains(ms.Position)) { _remote.AnswerInvite(false); return true; }
+        if (_remote.PendingInvite != null)
+        {
+            if (_inviteAccept.Contains(ms.Position))  { _remote.AnswerInvite(true);  return true; }
+            if (_inviteDecline.Contains(ms.Position)) { _remote.AnswerInvite(false); return true; }
+        }
+        if (_remote.PendingTrade != null)
+        {
+            if (_tradeAccept.Contains(ms.Position))  { _remote.AnswerTrade(true);  _tradeWindow.Reset(); return true; }
+            if (_tradeDecline.Contains(ms.Position)) { _remote.AnswerTrade(false); return true; }
+        }
         return false;
+    }
+
+    /// <summary>The trade window's input (MP5): clicks become realm calls, the wheel scrolls the
+    /// bags, Escape cancels the trade.</summary>
+    private void HandleTradeWindow(TradeState trade, MouseState ms, KeyboardState kb)
+    {
+        var bags = _player.Inventory.Items;
+        var remote = _remote!;
+        if (kb.IsKeyDown(Keys.Escape) && !_prevKb.IsKeyDown(Keys.Escape)) { remote.CancelTrade(); return; }
+        int wheel = ms.ScrollWheelValue - _prevMouse.ScrollWheelValue;
+        if (wheel != 0) _tradeWindow.Scroll(Math.Sign(wheel), bags.Count);
+
+        bool left  = ms.LeftButton  == ButtonState.Released && _prevMouse.LeftButton  == ButtonState.Pressed;
+        bool right = ms.RightButton == ButtonState.Released && _prevMouse.RightButton == ButtonState.Pressed;
+        if (!left && !right) return;
+        var action = _tradeWindow.Click(ms.Position, right);
+        switch (action.Kind)
+        {
+            case Myria.Mono.UI.TradeActionKind.Offer or Myria.Mono.UI.TradeActionKind.OfferAll
+                when action.Index < bags.Count:
+                var item = bags[action.Index];
+                int qty = action.Kind == Myria.Mono.UI.TradeActionKind.OfferAll ? Math.Max(1, item.StackSize) : 1;
+                remote.OfferTradeItem(new ItemRef(item.Id, action.Index), qty);
+                break;
+            case Myria.Mono.UI.TradeActionKind.Take:      remote.RemoveTradeLine(action.Index); break;
+            case Myria.Mono.UI.TradeActionKind.AddGold:
+                remote.SetTradeGold(Math.Min(_player.Money.Balance.BronzeTotal, trade.MyGold + action.Amount));
+                break;
+            case Myria.Mono.UI.TradeActionKind.ClearGold: remote.SetTradeGold(0); break;
+            case Myria.Mono.UI.TradeActionKind.Ready:     remote.ReadyTrade(); break;
+            case Myria.Mono.UI.TradeActionKind.Cancel:    remote.CancelTrade(); break;
+        }
     }
 
     // ── Sim bridge ────────────────────────────────────────────────────────────
@@ -1605,6 +1667,8 @@ public class WorldScreen : Screen
             DrawPartyFrames(sb);
             DrawInvitePrompt(sb);
             _chat.Draw(sb, _sw, _sh);
+            if (_remote.Trade is { } openTrade)
+                _tradeWindow.Draw(sb, _sw, _sh, openTrade, _player.Inventory.Items, Mouse.GetState().Position);
         }
         if (_isDead)          DrawDeathOverlay(sb);
         if (_showInventory)   DrawInventoryOverlay(sb);
