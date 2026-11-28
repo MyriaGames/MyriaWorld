@@ -1,0 +1,79 @@
+using Myria.Mono.Lib.Net;
+
+namespace Myria.Mono.Services;
+
+public enum ChatCommandKind
+{
+    None,        // nothing typed
+    Message,     // Channel, Text (and Target for whispers)
+    Reply,       // Text, to whoever whispered last
+    Invite,      // Target
+    Accept,
+    Decline,
+    LeaveParty,
+    Kick,        // Target
+    MakeLeader,  // Target
+    Help,
+    Unknown,     // Text: the command as typed
+    Incomplete,  // Text: the command, missing its name or message
+}
+
+/// <summary>What a line typed into the chat box asks for.</summary>
+public sealed record ChatCommand(ChatCommandKind Kind, string? Channel = null, string? Target = null, string Text = "");
+
+/// <summary>
+/// Parses the chat box (P4). Plain text is said to the players around; slash commands pick another
+/// channel or manage the party:
+/// <c>/p</c> party, <c>/g</c> global, <c>/s</c> say, <c>/w name text</c> whisper, <c>/r text</c> reply,
+/// <c>/invite name</c>, <c>/accept</c>, <c>/decline</c>, <c>/leave</c>, <c>/kick name</c>,
+/// <c>/leader name</c>, <c>/help</c>. Long forms (<c>/party</c>, <c>/global</c>, <c>/say</c>,
+/// <c>/whisper</c>, <c>/tell</c>, <c>/reply</c>) work too. Character names have no spaces.
+/// </summary>
+public static class ChatCommands
+{
+    public static ChatCommand Parse(string? line)
+    {
+        line = (line ?? "").Trim();
+        if (line.Length == 0) return new(ChatCommandKind.None);
+        if (line[0] != '/') return new(ChatCommandKind.Message, ChatChannels.Say, Text: line);
+
+        int space = line.IndexOf(' ');
+        string cmd  = (space < 0 ? line[1..] : line[1..space]).ToLowerInvariant();
+        string rest = space < 0 ? "" : line[(space + 1)..].Trim();
+
+        switch (cmd)
+        {
+            case "s" or "say":     return Message(ChatChannels.Say, rest, cmd);
+            case "p" or "party":   return Message(ChatChannels.Party, rest, cmd);
+            case "g" or "global":  return Message(ChatChannels.Global, rest, cmd);
+            case "r" or "reply":   return rest.Length == 0 ? Incomplete(cmd) : new(ChatCommandKind.Reply, Text: rest);
+            case "w" or "whisper" or "tell":
+            {
+                int gap = rest.IndexOf(' ');
+                if (gap <= 0) return Incomplete(cmd);
+                string text = rest[(gap + 1)..].Trim();
+                return text.Length == 0 ? Incomplete(cmd)
+                     : new(ChatCommandKind.Message, ChatChannels.Whisper, rest[..gap], text);
+            }
+            case "invite": return Named(ChatCommandKind.Invite, rest, cmd);
+            case "kick":   return Named(ChatCommandKind.Kick, rest, cmd);
+            case "leader": return Named(ChatCommandKind.MakeLeader, rest, cmd);
+            case "accept":  return new(ChatCommandKind.Accept);
+            case "decline": return new(ChatCommandKind.Decline);
+            case "leave":   return new(ChatCommandKind.LeaveParty);
+            case "help" or "?": return new(ChatCommandKind.Help);
+            default:        return new(ChatCommandKind.Unknown, Text: "/" + cmd);
+        }
+    }
+
+    private static ChatCommand Message(string channel, string text, string cmd)
+        => text.Length == 0 ? Incomplete(cmd) : new(ChatCommandKind.Message, channel, Text: text);
+
+    private static ChatCommand Named(ChatCommandKind kind, string rest, string cmd)
+    {
+        string name = rest.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+        return name.Length == 0 ? Incomplete(cmd) : new(kind, Target: name);
+    }
+
+    private static ChatCommand Incomplete(string cmd) => new(ChatCommandKind.Incomplete, Text: "/" + cmd);
+}

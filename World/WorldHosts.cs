@@ -103,6 +103,8 @@ public sealed class RemoteWorldHost : IWorldHost
         _subscriptions.Add(_hub.On<string>(WorldHubNames.Character, json => _inbox.Enqueue(() => _replica.ApplyCharacter(json))));
         _subscriptions.Add(_hub.On<string>(WorldHubNames.Kicked, reason =>
             _inbox.Enqueue(() => _replica.AddLocalEvent(new DisconnectedEvent(playerId, reason)))));
+        _subscriptions.Add(_hub.On<ChatLine>(WorldHubNames.Chat, line => _inbox.Enqueue(() => _chat.Add(line))));
+        _subscriptions.Add(_hub.On<string>(WorldHubNames.PartyInvite, from => _inbox.Enqueue(() => PendingInvite = from)));
         _hub.Closed += OnClosed;
     }
 
@@ -155,6 +157,45 @@ public sealed class RemoteWorldHost : IWorldHost
     }
 
     public void Respawn() => Send(WorldHubNames.Respawn);
+
+    // ── Chat and parties (P4) ─────────────────────────────────────────────────
+
+    private readonly List<ChatLine> _chat = new();
+
+    /// <summary>Chat lines that arrived since the last call (game thread).</summary>
+    public IReadOnlyList<ChatLine> DrainChat()
+    {
+        var copy = _chat.ToArray();
+        _chat.Clear();
+        return copy;
+    }
+
+    /// <summary>The player's party as of the last snapshot, or null.</summary>
+    public PartyState? Party => _replica.Party;
+
+    /// <summary>Who invited the player into a party and is waiting for an answer, or null.</summary>
+    public string? PendingInvite { get; private set; }
+
+    public void SendChat(string channel, string text, string? target = null)
+        => SendMany(WorldHubNames.SendChat, channel, text, target);
+
+    public void InviteToParty(string name) => Send(WorldHubNames.InviteToParty, name);
+    public void KickFromParty(string name) => Send(WorldHubNames.KickFromParty, name);
+    public void MakePartyLeader(string name) => Send(WorldHubNames.TransferPartyLeader, name);
+    public void LeaveParty() => Send(WorldHubNames.LeaveParty);
+
+    public void AnswerInvite(bool accept)
+    {
+        PendingInvite = null;
+        Send(accept ? WorldHubNames.AcceptPartyInvite : WorldHubNames.DeclinePartyInvite);
+    }
+
+    private void SendMany(string method, params object?[] args)
+    {
+        if (_disposed) return;
+        _hub.SendCoreAsync(method, args).ContinueWith(t => CrashLogService.Write($"RemoteWorldHost: {method}", t.Exception!),
+                                                      TaskContinuationOptions.OnlyOnFaulted);
+    }
 
     /// <summary>
     /// A non-combat action on the realm (P4). The realm's changed character is copied in on the

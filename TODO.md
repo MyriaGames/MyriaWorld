@@ -105,9 +105,9 @@ Recommended approach — keep it structurally scalable, not necessarily fast on 
 | # | Item | Status | Notes |
 |---|------|--------|-------|
 | MP1 | Other players as world entities | ✅ Done | P3: snapshots carry nearby players (`OtherPlayerState`); `WorldScreen` draws them as the player figure in green with name, level and HP bar. No animations yet. |
-| MP2 | Chat (global/room/party/guild/whisper) | ⬜ Not Started | New chat overlay, routed through the hub. |
-| MP3 | Parties (invite/kick/leader) | ⬜ Not Started | Mirrors `PartyCommands`/hub party events. |
-| MP4 | Group combat | ⚠️ Partial | P3, open world without parties: players fight the same realm-run monsters; Lib's aggro rule per monster (threat: +1 attack, +1+AggroModifier skill, +0.5 poison tick); every player with threat on the monster's face gets full XP, quest credit and an own loot roll, fallen ones quest credit only. Party-only rules (shared XP for members out of reach, loot master) wait for MP3. |
+| MP2 | Chat (global/room/party/guild/whisper) | ✅ Done | P4: say (players in sight), party, global, whisper over the Mono realm's hub; `UI/ChatOverlay` + `Services/ChatCommands`. No guild channel until guilds (MP7). |
+| MP3 | Parties (invite/kick/leader) | ✅ Done | P4: realm `World/Parties` (classic rules, up to 5), party frames, invite prompt, `/invite /accept /decline /leave /kick /leader`. |
+| MP4 | Group combat | ✅ Done | P3+P4, open world: players fight the same realm-run monsters; Lib's aggro rule per monster (threat: +1 attack, +1+AggroModifier skill, +0.5 poison tick); every player with threat on the monster's face gets full XP, quest credit and an own loot roll, fallen ones quest credit only. Parties (P4): members on the face share kill credit, AllAllies heals and buffs reach members nearby. A loot master waits for trading (MP5). |
 | MP5 | Player-to-player trade | ⬜ Not Started | Mirrors `Page_Trade`/`TradeCommands`. |
 | MP6 | Player shops | ⬜ Not Started | Mirrors `Page_PlayerShop`/`ShopCommands`. |
 | MP7 | Guilds | ⬜ Not Started | Mirrors `Page_Guild`/`GuildCommands`. |

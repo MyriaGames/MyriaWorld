@@ -55,6 +55,14 @@ public class WorldScreen : Screen
     private SimPlayer _simPlayer = null!;
     private readonly OnlineSession? _online;
     private bool Online => _online != null;
+
+    // Chat and parties (P4, online only)
+    private RemoteWorldHost? _remote;
+    private readonly ChatOverlay _chat = new();
+    private KeyboardState _chatPrevKb;
+    private bool _chatSwallow;          // hide Enter/Escape from the game until released
+    private string? _lastWhisperFrom;   // for /r
+    private Rectangle _inviteAccept, _inviteDecline;
     /// <summary>The movement the player holds this frame; online it's sent once at the end of the
     /// frame, so it drops to zero whenever a menu takes the input.</summary>
     private System.Numerics.Vector2 _moveIntent;
@@ -312,6 +320,8 @@ public class WorldScreen : Screen
                 canEnter:        WorldDataService.CanEnter,
                 monsterTemplate: id => MonsterService.GetMonsterById(id));
             _host = remote;
+            _remote = remote;
+            _chat.Add(L("mono.chat.welcome"), ChatSystemColor);
             // P4: actions go to the realm, which runs the same rules on the character it holds.
             _actions = new RemoteGameActions(remote);
         }
@@ -425,6 +435,8 @@ public class WorldScreen : Screen
         var posBefore = _simPlayer.Position;
         _host.Tick(dt);
         ApplySimEvents();
+        if (_remote != null)
+            foreach (var line in _remote.DrainChat()) ShowChatLine(line);
         SyncPlayerFromSim();
         // Online, monsters arrive with snapshots after a face change: refresh the list every frame.
         if (Online) _monsters = GetOrSpawnMonsters(_currentFace);
@@ -443,6 +455,13 @@ public class WorldScreen : Screen
         var   ms = Mouse.GetState();
 
         _runner.Pump(); // deliver results of actions that completed since last frame (online only)
+
+        if (_remote != null)
+        {
+            _chat.Update(dt);
+            if (HandleInviteClick(ms)) { _prevMouse = ms; _prevKb = kb; return; }
+            if (HandleChatKeys(kb)) kb = default;   // typing: the game sees no keys
+        }
 
         // Quest talking screen — advance/cancel its own way, block everything else while a line
         // is showing (matches the priority every other blocking panel in this file gets).
@@ -805,6 +824,153 @@ public class WorldScreen : Screen
         string.Equals(n.Data.Id, npcId, StringComparison.OrdinalIgnoreCase) &&
         Vector3.Distance(new Vector3(_pos.X, 0f, _pos.Z), new Vector3(n.Position.X, 0f, n.Position.Z))
             < WorldNpc.InteractRange);
+
+    // ── Chat and parties (P4, online only) ────────────────────────────────────
+
+    private bool AnyPanelOpen => _npcDialog != null || _showInventory || _showPause || _dialogueOverlay.IsOpen
+                              || _worldMap.IsOpen || _fastTravel.IsOpen || _questLogOverlay.IsOpen;
+
+    /// <summary>Enter opens the chat box and sends; Escape closes it. True while the game must not
+    /// see the keyboard (typing, or the Enter/Escape that just closed the box is still held).</summary>
+    private bool HandleChatKeys(KeyboardState kb)
+    {
+        bool Pressed(Keys k) => kb.IsKeyDown(k) && !_chatPrevKb.IsKeyDown(k);
+
+        if (_chat.IsTyping)
+        {
+            if (Pressed(Keys.Escape))     { _chat.Close(); _chatSwallow = true; }
+            else if (Pressed(Keys.Enter)) { RunChat(_chat.Submit()); _chatSwallow = true; }
+        }
+        else if (Pressed(Keys.Enter) && !AnyPanelOpen)
+        {
+            _chat.Open();
+            _chatSwallow = true;
+        }
+
+        if (_chatSwallow && !_chat.IsTyping && !kb.IsKeyDown(Keys.Enter) && !kb.IsKeyDown(Keys.Escape))
+            _chatSwallow = false;
+        _chatPrevKb = kb;
+        return _chat.IsTyping || _chatSwallow;
+    }
+
+    public override void OnTextInput(char c)
+    {
+        if (_chat.IsTyping) _chat.OnTextInput(c);
+    }
+
+    private void RunChat(string line)
+    {
+        if (_remote == null) return;
+        var cmd = ChatCommands.Parse(line);
+        switch (cmd.Kind)
+        {
+            case ChatCommandKind.Message:    _remote.SendChat(cmd.Channel!, cmd.Text, cmd.Target); break;
+            case ChatCommandKind.Reply:
+                if (_lastWhisperFrom is { } to) _remote.SendChat(ChatChannels.Whisper, cmd.Text, to);
+                else _chat.Add(L("mono.chat.no_reply"), ChatSystemColor);
+                break;
+            case ChatCommandKind.Invite:     _remote.InviteToParty(cmd.Target!); break;
+            case ChatCommandKind.Accept:     _remote.AnswerInvite(true); break;
+            case ChatCommandKind.Decline:    _remote.AnswerInvite(false); break;
+            case ChatCommandKind.LeaveParty: _remote.LeaveParty(); break;
+            case ChatCommandKind.Kick:       _remote.KickFromParty(cmd.Target!); break;
+            case ChatCommandKind.MakeLeader: _remote.MakePartyLeader(cmd.Target!); break;
+            case ChatCommandKind.Help:
+                foreach (var help in L("mono.chat.help").Split('|')) _chat.Add(help, ChatSystemColor);
+                break;
+            case ChatCommandKind.Unknown:    _chat.Add(LF("mono.chat.unknown_command", cmd.Text), ChatSystemColor); break;
+            case ChatCommandKind.Incomplete: _chat.Add(LF("mono.chat.incomplete", cmd.Text), ChatSystemColor); break;
+        }
+    }
+
+    private static readonly Color ChatSystemColor = new(230, 200, 110);
+
+    private void ShowChatLine(ChatLine line)
+    {
+        string from = line.From ?? "";
+        switch (line.Channel)
+        {
+            case ChatChannels.System:
+                _chat.Add(LF($"mono.chat.{line.Code}", (line.Args ?? []).Cast<object>().ToArray()), ChatSystemColor);
+                break;
+            case ChatChannels.Party:
+                _chat.Add(LF("mono.chat.line_party", from, line.Text), new Color(120, 180, 255));
+                break;
+            case ChatChannels.Global:
+                _chat.Add(LF("mono.chat.line_global", from, line.Text), new Color(240, 160, 90));
+                break;
+            case ChatChannels.Whisper when line.To is { } to:
+                _chat.Add(LF("mono.chat.line_whisper_to", to, line.Text), new Color(230, 140, 220));
+                break;
+            case ChatChannels.Whisper:
+                _lastWhisperFrom = from;
+                _chat.Add(LF("mono.chat.line_whisper_from", from, line.Text), new Color(230, 140, 220));
+                AudioService.Play(Sfx.PickUp, 0.4f);
+                break;
+            default:
+                _chat.Add(LF("mono.chat.line_say", from, line.Text), Theme.Foreground);
+                break;
+        }
+    }
+
+    private bool InParty(string name)
+        => _remote?.Party?.Members.Any(m => string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase)) == true;
+
+    /// <summary>The other party members, top left under the HUD: name (the leader starred), level,
+    /// health; dimmed when out of sight (they don't share kills or group heals then).</summary>
+    private void DrawPartyFrames(SpriteBatch sb)
+    {
+        if (_remote?.Party is not { } party) return;
+        var font = Assets.FontSmall;
+        int x = 14, y = 128;
+        Gfx.Text(sb, font, L("mono.party.title"), new Vector2(x, y), Theme.GoldSoft);
+        y += 18;
+        foreach (var m in party.Members)
+        {
+            if (string.Equals(m.Name, _player.Name, StringComparison.OrdinalIgnoreCase)) continue;
+            float a = m.Near ? 1f : 0.5f;
+            string star = string.Equals(m.Name, party.Leader, StringComparison.OrdinalIgnoreCase) ? "* " : "";
+            Gfx.Text(sb, font, Assets.SafeString(LF("mono.world.player_label", star + m.Name, m.Level)),
+                     new Vector2(x, y), (m.Dead ? Theme.Error : new Color(120, 180, 255)) * a);
+            y += 16;
+            float frac = m.MaxHp > 0 ? Math.Clamp(m.Hp / (float)m.MaxHp, 0f, 1f) : 0f;
+            Gfx.Rect(sb, x, y, 140, 6, Color.Black * (0.6f * a));
+            Gfx.Rect(sb, x, y, (int)(140 * frac), 6, new Color(90, 200, 110) * a);
+            y += 12;
+        }
+    }
+
+    private void DrawInvitePrompt(SpriteBatch sb)
+    {
+        if (_remote?.PendingInvite is not { } from) { _inviteAccept = _inviteDecline = Rectangle.Empty; return; }
+        string text = Assets.SafeString(LF("mono.party.invited", from));
+        var font = Assets.FontNormal;
+        var size = font.MeasureString(text);
+        int w = Math.Max((int)size.X + 32, 300), h = 84;
+        int x = (_sw - w) / 2, y = 150;
+        Gfx.Rect(sb, x, y, w, h, Theme.PanelDark * 0.95f);
+        Gfx.Border(sb, new Rectangle(x, y, w, h), Theme.Gold);
+        Gfx.Text(sb, font, text, new Vector2(x + (w - size.X) / 2f, y + 10), Theme.Foreground);
+
+        _inviteAccept  = new Rectangle(x + w / 2 - 130, y + 44, 120, 30);
+        _inviteDecline = new Rectangle(x + w / 2 + 10,  y + 44, 120, 30);
+        foreach (var (r, label) in new[] { (_inviteAccept, L("mono.party.accept")), (_inviteDecline, L("mono.party.decline")) })
+        {
+            Gfx.Rect(sb, r, Theme.NavHover);
+            Gfx.Border(sb, r, Theme.Gold);
+            Gfx.TextCentered(sb, Assets.FontSmall, label, r, Theme.Foreground);
+        }
+    }
+
+    private bool HandleInviteClick(MouseState ms)
+    {
+        if (_remote?.PendingInvite == null) return false;
+        bool clicked = ms.LeftButton == ButtonState.Released && _prevMouse.LeftButton == ButtonState.Pressed;
+        if (!clicked) return false;
+        if (_inviteAccept.Contains(ms.Position))  { _remote.AnswerInvite(true);  return true; }
+        if (_inviteDecline.Contains(ms.Position)) { _remote.AnswerInvite(false); return true; }
+        return false;
+    }
 
     // ── Sim bridge ────────────────────────────────────────────────────────────
 
@@ -1468,6 +1634,12 @@ public class WorldScreen : Screen
         // Weather overlay (atmospheric darkening + rain drops)
         _weather.DrawOverlay(sb, _sw, _sh);
         DrawHud(sb);
+        if (_remote != null)
+        {
+            DrawPartyFrames(sb);
+            DrawInvitePrompt(sb);
+            _chat.Draw(sb, _sw, _sh);
+        }
         if (_isDead)          DrawDeathOverlay(sb);
         if (_showInventory)   DrawInventoryOverlay(sb);
         if (_showPause)       DrawPauseOverlay(sb);
@@ -1952,7 +2124,7 @@ public class WorldScreen : Screen
             var    nSz  = Assets.FontSmall.MeasureString(name);
             var    pos  = new Vector2(screen.X - nSz.X / 2f, by - 2 - nSz.Y);
             Gfx.Text(sb, Assets.FontSmall, name, pos + Vector2.One, Color.Black * 0.6f);
-            Gfx.Text(sb, Assets.FontSmall, name, pos, new Color(150, 220, 160));
+            Gfx.Text(sb, Assets.FontSmall, name, pos, InParty(o.Name) ? new Color(120, 180, 255) : new Color(150, 220, 160));
         }
     }
 

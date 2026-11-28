@@ -476,6 +476,45 @@ public class WorldSimTests
     }
 
     [Fact]
+    public void PartyMembersOnTheFace_ShareTheKill_EvenWithoutHittingIt_OthersDont()
+    {
+        var (sim, a, b, m) = Duo();
+        var away = sim.AddPlayer(3, Knight("Away"), new Vector2(150, 50));   // in the party, other face
+        var stranger = sim.AddPlayer(4, Knight("Stranger"), m.Position + new Vector2(0f, 2f));
+        foreach (int id in new[] { 1, 2, 3 }) sim.SetParty(id, 7);
+        m.Data.CurrentHealth = 1;
+        sim.SetTarget(1, m);
+        sim.StartAutoAttack(1);
+        var events = TickFor(sim, 20f);
+
+        var paid = events.OfType<MonsterKilledEvent>().Where(e => e.Monster == m).Select(e => e.PlayerId).OrderBy(x => x);
+        Assert.Equal([1, 2], paid);            // B never swung but is in A's party, on the face
+        Assert.Equal(0, away.Character.Experience);
+        Assert.Equal(0, stranger.Character.Experience);
+    }
+
+    [Fact]
+    public void AGroupHeal_ReachesPartyMembersNearby_NotStrangersOrFarOnes()
+    {
+        var sim = NewSim();
+        var healer   = sim.AddPlayer(1, Knight("Healer"), new Vector2(150, 50));
+        var friend   = sim.AddPlayer(2, Knight("Friend"), new Vector2(153, 50));
+        var farFriend = sim.AddPlayer(3, Knight("Far"), new Vector2(150 + CombatRules.AoeRadius + 5, 50));
+        var stranger = sim.AddPlayer(4, Knight("Stranger"), new Vector2(151, 50));
+        foreach (int id in new[] { 1, 2, 3 }) sim.SetParty(id, 9);
+        foreach (var p in new[] { healer, friend, farFriend, stranger }) p.Character.CurrentHealth = 10;
+
+        var prayer = new Skill { Id = "group_heal_test", Name = "Prayer", Target = SkillTarget.AllAllies, IsHealing = true, ScalingFactor = 1f };
+        Assert.Equal(SkillUse.Cast, sim.UseSkill(1, prayer));
+
+        Assert.True(healer.Character.CurrentHealth > 10);
+        Assert.True(friend.Character.CurrentHealth > 10);
+        Assert.Equal(10, farFriend.Character.CurrentHealth);
+        Assert.Equal(10, stranger.Character.CurrentHealth);
+        Assert.Contains(sim.DrainEvents(), e => e is HealedEvent { PlayerId: 2 });   // the friend sees it
+    }
+
+    [Fact]
     public void LeavingTheWorld_ForfeitsThreat_AndTheMonsterTurnsOnWhoeverIsLeft()
     {
         var (sim, a, b, m) = Duo();
