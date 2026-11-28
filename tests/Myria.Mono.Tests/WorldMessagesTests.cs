@@ -85,6 +85,22 @@ public class WorldMessagesTests
     }
 
     [Fact]
+    public void Snapshot_HasTheOtherPlayersInRange_NotItself_NotTheFarOnes()
+    {
+        var sim = NewSim();
+        var p    = sim.AddPlayer(1, Knight(), new Vector2(90, 20));
+        var near = sim.AddPlayer(2, Knight(), new Vector2(150, 20));                                  // next face, 60 away
+        sim.AddPlayer(3, Knight(), new Vector2(90 + WorldMessages.PlayerInterestRadius + 10, 20));   // 90 away: out of range
+        near.Character.CurrentHealth = 9;
+
+        var snap = WorldMessages.Snapshot(sim, p, tick: 1, timeOfDay: 0f, lastInputSeq: 0);
+
+        var other = Assert.Single(snap.Players);
+        Assert.Equal((2, near.Character.Name, near.Character.Class, 9, 1), (other.Id, other.Name, other.Class, other.Hp, other.Face));
+        Assert.Equal(150f, other.X);
+    }
+
+    [Fact]
     public void Events_AreFlattened_WithTheMonstersId()
     {
         var m = new SimMonster(Goblin(), new Vector2(1, 1), 0, id: 42);

@@ -95,19 +95,19 @@ Recommended approach — keep it structurally scalable, not necessarily fast on 
 
 | # | Item | Status | Notes |
 |---|------|--------|-------|
-| NA1 | Position/state sync hub method | ⬜ Not Started | New throttled `UpdatePosition`/broadcast on `GameHub`, isolated from other hub calls so transport can change later. |
-| NA2 | Client-side interpolation | ⬜ Not Started | Mono-side smoothing between received remote-player states; independent of tick rate. |
-| NA3 | Server interest management (room/zone grouping) | ⬜ Not Started | Broadcast position only within the same room/zone SignalR group, not realm-wide. |
+| NA1 | Position/state sync hub method | ✅ Done | Mono realm's own hub (`/hubs/world`, Myria.Server.MonoRealm), not `GameHub`: intents in, snapshots out at 10 Hz from a 20 Hz tick (P2). Protocol isolated in `Myria.Mono.Lib/Net/WorldProtocol.cs`. |
+| NA2 | Client-side interpolation | ✅ Done | `WorldReplica`: own movement predicted and corrected, monsters and other players smoothed toward their snapshot positions (P2/P3). |
+| NA3 | Server interest management (room/zone grouping) | ✅ Done | Per snapshot: monsters on the player's own navmesh face, other players within `WorldMessages.PlayerInterestRadius` (80 units) (P3). Spatial cells can replace the radius scan if player counts grow. |
 | NA4 | Spatial cell subdivision within zones (future) | ⬜ Not Started | Only needed once zones have many concurrent players; split interest groups further than room-level. |
 
 ## Multiplayer Gameplay
 
 | # | Item | Status | Notes |
 |---|------|--------|-------|
-| MP1 | Other players as world entities | ⬜ Not Started | Depends on SV4 + NA1–NA3. Unlike Wpf/Console's presence-list approach, Mono must render other players as actual moving 3D entities (model/position/animation state) in `WorldScreen`, not just a roster. |
+| MP1 | Other players as world entities | ✅ Done | P3: snapshots carry nearby players (`OtherPlayerState`); `WorldScreen` draws them as the player figure in green with name, level and HP bar. No animations yet. |
 | MP2 | Chat (global/room/party/guild/whisper) | ⬜ Not Started | New chat overlay, routed through the hub. |
 | MP3 | Parties (invite/kick/leader) | ⬜ Not Started | Mirrors `PartyCommands`/hub party events. |
-| MP4 | Group combat | ⬜ Not Started | Depends on MP3; mirrors `Page_PageFightMultiplayer`. |
+| MP4 | Group combat | ⚠️ Partial | P3, open world without parties: players fight the same realm-run monsters; Lib's aggro rule per monster (threat: +1 attack, +1+AggroModifier skill, +0.5 poison tick); every player with threat on the monster's face gets full XP, quest credit and an own loot roll, fallen ones quest credit only. Party-only rules (shared XP for members out of reach, loot master) wait for MP3. |
 | MP5 | Player-to-player trade | ⬜ Not Started | Mirrors `Page_Trade`/`TradeCommands`. |
 | MP6 | Player shops | ⬜ Not Started | Mirrors `Page_PlayerShop`/`ShopCommands`. |
 | MP7 | Guilds | ⬜ Not Started | Mirrors `Page_Guild`/`GuildCommands`. |

@@ -143,13 +143,100 @@ public class SimMonsterTests
     }
 
     [Fact]
-    public void Deaggro_ForgetsTheTarget()
+    public void Deaggro_ForgetsTheTarget_AndAllThreat()
     {
         var m = NewMonster(new(50, 50));
         Step(m, 0.1f, new(), new AiTarget(1, new(55, 50)));
+        m.AddThreat(1, 2f);
         m.Deaggro();
         Assert.Equal(MonsterAiState.Idle, m.State);
         Assert.Null(m.TargetId);
+        Assert.Empty(m.Threat);
+    }
+
+    // ── Threat (P3: Lib's aggro rule, per monster) ────────────────────────────
+
+    [Fact]
+    public void Threat_DecidesTheTarget_TheMostWins_TiesKeepTheCurrentOne()
+    {
+        var m = NewMonster(new(50, 50));
+        var tank = new AiTarget(1, new(52, 50));
+        var mage = new AiTarget(2, new(51, 50));
+        m.AddThreat(1, 1f);
+        Step(m, 0.1f, new(), tank, mage);
+        Assert.Equal(1, m.TargetId);           // threat beats being nearer
+
+        m.AddThreat(2, 1f);                    // a tie: stays on the tank
+        Step(m, 0.1f, new(), tank, mage);
+        Assert.Equal(1, m.TargetId);
+
+        m.AddThreat(2, 0.5f);                  // more: turns on the mage
+        Step(m, 0.1f, new(), tank, mage);
+        Assert.Equal(2, m.TargetId);
+
+        m.AddThreat(1, 2.5f);                  // the tank's taunt takes it back
+        Step(m, 0.1f, new(), tank, mage);
+        Assert.Equal(1, m.TargetId);
+    }
+
+    [Fact]
+    public void AnIdleMonster_AttackedFromRange_TurnsOnTheAttacker()
+    {
+        var m = NewMonster(new(50, 50));
+        var archer = new AiTarget(3, new(50 + SimMonster.AggroRadius + 4, 50));   // past aggro range
+        Step(m, 0.1f, new(), archer);
+        Assert.Equal(MonsterAiState.Idle, m.State);
+
+        m.AddThreat(3, 1f);
+        Step(m, 0.1f, new(), archer);
+        Assert.Equal((MonsterAiState.Aggroed, (int?)3), (m.State, m.TargetId));
+    }
+
+    [Fact]
+    public void Threat_OutOfReach_DoesntCount_AndWithNobodyLeftTheFightIsForgotten()
+    {
+        var m = NewMonster(new(50, 50));
+        m.AddThreat(1, 5f);
+        m.AddThreat(2, 1f);
+        var farAway = new AiTarget(1, new(50 + SimMonster.LeashRadius + 1, 50));
+        var near    = new AiTarget(2, new(53, 50));
+        Step(m, 0.1f, new(), farAway, near);
+        Assert.Equal(2, m.TargetId);           // the bigger threat is out of reach
+
+        Step(m, 0.1f, new(), farAway);         // nobody within reach: reset
+        Assert.Equal(MonsterAiState.Idle, m.State);
+        Assert.Empty(m.Threat);
+    }
+
+    [Fact]
+    public void Forget_DropsOnePlayer_AndStopsChasingThem()
+    {
+        var m = NewMonster(new(50, 50));
+        m.AddThreat(1, 3f);
+        m.AddThreat(2, 1f);
+        Step(m, 0.1f, new(), new AiTarget(1, new(52, 50)), new AiTarget(2, new(53, 50)));
+        Assert.Equal(1, m.TargetId);
+
+        m.Forget(1);
+        Assert.Null(m.TargetId);
+        Assert.False(m.Threat.ContainsKey(1));
+        Step(m, 0.1f, new(), new AiTarget(1, new(52, 50)), new AiTarget(2, new(53, 50)));
+        Assert.Equal(2, m.TargetId);
+    }
+
+    [Fact]
+    public void ADeadMonster_TakesNoThreat_AndRespawnsWithNone()
+    {
+        var m = NewMonster(new(50, 50), respawnSeconds: 1f);
+        m.AddThreat(1, 1f);
+        m.Data.CurrentHealth = 0;
+        m.AddThreat(2, 1f);
+        Assert.False(m.Threat.ContainsKey(2));
+
+        Step(m, 0.5f, new());
+        Step(m, 0.6f, new());                  // respawned
+        Assert.True(m.IsAlive);
+        Assert.Empty(m.Threat);
     }
 
     [Fact]

@@ -334,7 +334,7 @@ public class WorldSimTests
     }
 
     [Fact]
-    public void Respawn_RestoresHpAndMana_AndEveryMonsterStopsChasing()
+    public void Respawn_RestoresHpAndMana_AndMonstersForgetThePlayer()
     {
         var sim = NewSim();
         var c = Knight();
@@ -357,7 +357,7 @@ public class WorldSimTests
     // ── Several players (why option A) ────────────────────────────────────────
 
     [Fact]
-    public void TwoPlayers_SeeTheSameMonsters_AndTheKillGoesToWhoeverLandsIt()
+    public void TwoPlayers_SeeTheSameMonsters_AndTheKillPaysBoth()
     {
         var sim = NewSim();
         var a = sim.AddPlayer(1, Knight("A"), new Vector2(10, 10));
@@ -376,9 +376,118 @@ public class WorldSimTests
 
         var damagers = events.OfType<MonsterDamagedEvent>().Where(e => e.Monster == m).Select(e => e.PlayerId).Distinct();
         Assert.Equal([1, 2], damagers.OrderBy(x => x));            // both hit the same monster
-        var kill = Assert.Single(events.OfType<MonsterKilledEvent>(), e => e.Monster == m);
-        Assert.Contains(kill.PlayerId, new[] { 1, 2 });
+        var kills = events.OfType<MonsterKilledEvent>().Where(e => e.Monster == m).ToList();
+        Assert.Equal([1, 2], kills.Select(k => k.PlayerId).OrderBy(x => x));   // P3: both fought it, both are paid
+        Assert.All(kills, k => Assert.Equal(m.Data.Exp, k.Reward.Xp));         // full XP each, as in Lib
         Assert.Null(a.Target); Assert.Null(b.Target);              // both drop the dead monster
+    }
+
+    // ── Group rules (P3) ──────────────────────────────────────────────────────
+
+    /// <summary>Ticks the world while topping the monster's health up: a fight that doesn't end.</summary>
+    private static void KeepFighting(WorldSim sim, SimMonster m, float seconds)
+    {
+        for (float t = 0; t < seconds; t += 0.1f)
+        {
+            m.Data.CurrentHealth = m.Data.MaxHealth;
+            sim.Tick(0.1f);
+            sim.DrainEvents();
+        }
+    }
+
+    /// <summary>Two players beside one monster on face 0.</summary>
+    private (WorldSim Sim, SimPlayer A, SimPlayer B, SimMonster M) Duo()
+    {
+        var sim = NewSim();
+        var a = sim.AddPlayer(1, Knight("A"), new Vector2(10, 10));
+        var b = sim.AddPlayer(2, Knight("B"), new Vector2(12, 10));
+        var m = sim.MonstersOnFace(0)[0];
+        PlaceNextTo(sim, 1, m);
+        sim.Teleport(2, m.Position + new Vector2(-1f, 0f));
+        return (sim, a, b, m);
+    }
+
+    [Fact]
+    public void Kill_PaysOnlyThoseWhoFought_NotWhoeverStoodBy()
+    {
+        var (sim, a, b, m) = Duo();
+        sim.SetTarget(1, m);
+        sim.StartAutoAttack(1);
+        var events = TickFor(sim, 30f);
+
+        var kill = Assert.Single(events.OfType<MonsterKilledEvent>(), e => e.Monster == m);
+        Assert.Equal(1, kill.PlayerId);        // B stood next to it but never attacked
+        Assert.Equal(0, b.Character.Experience);
+    }
+
+    [Fact]
+    public void Kill_AFallenFighter_GetsQuestCreditOnly_AndSomeoneWhoLeftTheFace_Nothing()
+    {
+        var (sim, a, b, m) = Duo();
+        var c = sim.AddPlayer(3, Knight("C"), m.Position + new Vector2(0f, 1f));
+        m.AddThreat(2, 1f);                    // B fought it, then fell
+        m.AddThreat(3, 1f);                    // C fought it, then walked off to another face
+        b.IsDead = true;                       // fell in the fight
+        sim.Teleport(3, new Vector2(150, 50));
+        sim.DrainEvents();
+
+        m.Data.CurrentHealth = 1;
+        sim.SetTarget(1, m);
+        sim.StartAutoAttack(1);
+        var events = TickFor(sim, 20f);
+
+        var kills = events.OfType<MonsterKilledEvent>().Where(e => e.Monster == m).ToList();
+        Assert.Equal([1, 2], kills.Select(k => k.PlayerId).OrderBy(x => x));
+        var fallen = kills.Single(k => k.PlayerId == 2).Reward;
+        Assert.Equal(0, fallen.Xp);
+        Assert.Empty(fallen.Looted);
+        Assert.True(kills.Single(k => k.PlayerId == 1).Reward.Xp > 0);
+        Assert.Equal(0, c.Character.Experience);
+    }
+
+    [Fact]
+    public void ATauntingSkill_PullsTheMonsterOffTheDamageDealer()
+    {
+        var (sim, a, b, m) = Duo();
+        sim.SetTarget(2, m);
+        sim.StartAutoAttack(2);
+        KeepFighting(sim, m, 3f);
+        Assert.Equal(2, m.TargetId);           // B started it
+
+        var taunt = new Skill { Id = "taunt_test", Name = "Taunt", Target = SkillTarget.SingleEnemy, AggroModifier = 10f };
+        sim.SetTarget(1, m);
+        Assert.Equal(SkillUse.Cast, sim.UseSkill(1, taunt));
+        KeepFighting(sim, m, 0.2f);
+        Assert.Equal(1, m.TargetId);
+    }
+
+    [Fact]
+    public void OnePlayerRespawning_DoesntCalmAMonsterFightingSomeoneElse()
+    {
+        var (sim, a, b, m) = Duo();
+        sim.SetTarget(1, m);
+        sim.StartAutoAttack(1);
+        KeepFighting(sim, m, 2f);
+        Assert.Equal(1, m.TargetId);
+
+        b.IsDead = true;                       // fell in the fight
+        sim.Respawn(2, new Vector2(150, 50));
+        Assert.Equal((MonsterAiState.Aggroed, (int?)1), (m.State, m.TargetId));
+    }
+
+    [Fact]
+    public void LeavingTheWorld_ForfeitsThreat_AndTheMonsterTurnsOnWhoeverIsLeft()
+    {
+        var (sim, a, b, m) = Duo();
+        m.AddThreat(1, 5f);
+        m.AddThreat(2, 1f);
+        KeepFighting(sim, m, 0.2f);
+        Assert.Equal(1, m.TargetId);
+
+        sim.RemovePlayer(1);
+        Assert.False(m.Threat.ContainsKey(1));
+        KeepFighting(sim, m, 0.2f);
+        Assert.Equal(2, m.TargetId);
     }
 
     [Fact]

@@ -29,6 +29,8 @@ public interface IWorldHost : IDisposable
     IReadOnlyList<Waypoint> Waypoints { get; }
 
     IReadOnlyList<SimMonster> MonstersOnFace(int face);
+    /// <summary>The other players nearby (online only; offline the world is yours alone).</summary>
+    IReadOnlyList<RemotePlayer> OtherPlayers { get; }
     void SetMoveDirection(Vector2 direction);
     void SetTarget(SimMonster? target);
     void StartAutoAttack();
@@ -62,6 +64,7 @@ public sealed class LocalWorldHost : IWorldHost
     public IReadOnlyList<Waypoint> Waypoints => _sim.WorldWaypoints;
 
     public IReadOnlyList<SimMonster> MonstersOnFace(int face) => _sim.MonstersOnFace(face);
+    public IReadOnlyList<RemotePlayer> OtherPlayers => [];
     public void SetMoveDirection(Vector2 direction) => _sim.SetMoveDirection(_id, direction);
     public void SetTarget(SimMonster? target) => _sim.SetTarget(_id, target);
     public void StartAutoAttack() => _sim.StartAutoAttack(_id);
@@ -115,6 +118,7 @@ public sealed class RemoteWorldHost : IWorldHost
     public IReadOnlyList<Waypoint> Waypoints => _replica.Waypoints;
 
     public IReadOnlyList<SimMonster> MonstersOnFace(int face) => _replica.MonstersOnFace(face);
+    public IReadOnlyList<RemotePlayer> OtherPlayers => _replica.OtherPlayers;
 
     public void SetMoveDirection(Vector2 direction)
     {

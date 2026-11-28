@@ -75,6 +75,8 @@
   "mono.world.aoe_hit": "Fläche -{0} ({1} Treffer)",
   "mono.world.heal_hp": "+{0} LP",
   "mono.world.defeated": "Besiegt! +{0} EP",
+  "mono.world.defeated_fallen": "Von den anderen erledigt",
+  "mono.world.player_label": "{0} (St. {1})",
   "mono.world.quest_complete": "Quest abgeschlossen: {0}",
   "mono.world.gold_gain": "+{0} Gold",
   "mono.world.nothing_nearby": "Nichts in der Nähe",

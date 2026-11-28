@@ -39,6 +39,7 @@ public class WorldScreen : Screen
     // Character mesh
     private VertexPositionColorTexture[] _playerVerts = null!;
     private int[]                        _playerIdx   = null!;
+    private VertexPositionColorTexture[] _otherPlayerVerts = null!;
 
     // ── Room tracking ─────────────────────────────────────────────────────────
     private int    _currentFace = -1;
@@ -1158,7 +1159,8 @@ public class WorldScreen : Screen
     // Online there's no ground loot yet (P4): the realm keeps nothing that didn't fit.
     private void PresentKill(WorldMonster m, KillSummary kill, IReadOnlyList<Item>? dropped)
     {
-        AddFloatText(LF("mono.world.defeated", kill.Xp), Theme.GoldSoft);
+        // No XP: you fell in the fight and the others finished it (P3; quests still count).
+        AddFloatText(kill.Xp > 0 ? LF("mono.world.defeated", kill.Xp) : L("mono.world.defeated_fallen"), Theme.GoldSoft);
         foreach (var quest in kill.QuestNames)
             AddFloatText(LF("mono.world.quest_complete", WorldDataService.Localize(quest)), Theme.GoldSoft);
 
@@ -1406,6 +1408,20 @@ public class WorldScreen : Screen
             }
         }
 
+        // Other players (online, P3): the same figure in other colours, hidden while dead
+        foreach (var other in _host.OtherPlayers)
+        {
+            if (other.IsDead) continue;
+            _effect.World = Matrix.CreateRotationY(other.Yaw) * Matrix.CreateTranslation(PositionOf(other));
+            foreach (var pass in _effect.CurrentTechnique.Passes)
+            {
+                pass.Apply();
+                gd.DrawUserIndexedPrimitives(PrimitiveType.TriangleList,
+                    _otherPlayerVerts, 0, _otherPlayerVerts.Length,
+                    _playerIdx,        0, _playerIdx.Length / 3);
+            }
+        }
+
         // Loot drops (flat quads on the floor — plain vertex-colored, no texture stage)
         _effect.TextureEnabled = false;
         foreach (var drop in _lootDrops)
@@ -1469,6 +1485,7 @@ public class WorldScreen : Screen
         {
             DrawNpcLabels(sb);
             DrawNodeLabels(sb);
+            DrawOtherPlayerLabels(sb);
         }
 
         DrawSavedFlash(sb);
@@ -1904,6 +1921,37 @@ public class WorldScreen : Screen
                     Color.Black * 0.5f);
                 Gfx.Text(sb, Assets.FontSmall, prompt, new Vector2(px, py), Theme.Gold);
             }
+        }
+    }
+
+    /// <summary>Where another player stands in 3D (terrain height under them).</summary>
+    private Vector3 PositionOf(RemotePlayer o)
+    {
+        int face = o.Face >= 0 ? o.Face : _navMesh.FindFaceIndex(o.Position);
+        return new Vector3(o.Position.X, TerrainHeights.GetHeight(_heights, _navMesh, face, o.Position.X, o.Position.Y), o.Position.Y);
+    }
+
+    /// <summary>Name, level and health above each other player (online, P3).</summary>
+    private void DrawOtherPlayerLabels(SpriteBatch sb)
+    {
+        var gd = ScreenManager.Instance.GraphicsDevice;
+        foreach (var o in _host.OtherPlayers)
+        {
+            if (o.IsDead) continue;
+            Vector3 screen = gd.Viewport.Project(PositionOf(o) + new Vector3(0f, 2.15f, 0f), _lastProj, _lastView, Matrix.Identity);
+            if (screen.Z >= 1f) continue;   // behind camera
+
+            const int barW = 46, barH = 4;
+            int bx = (int)screen.X - barW / 2, by = (int)screen.Y - barH;
+            float frac = o.MaxHp > 0 ? Math.Clamp(o.Hp / (float)o.MaxHp, 0f, 1f) : 0f;
+            Gfx.Rect(sb, bx - 1, by - 1, barW + 2, barH + 2, Color.Black * 0.6f);
+            Gfx.Rect(sb, bx, by, (int)(barW * frac), barH, new Color(90, 200, 110));
+
+            string name = LF("mono.world.player_label", o.Name, o.Level);
+            var    nSz  = Assets.FontSmall.MeasureString(name);
+            var    pos  = new Vector2(screen.X - nSz.X / 2f, by - 2 - nSz.Y);
+            Gfx.Text(sb, Assets.FontSmall, name, pos + Vector2.One, Color.Black * 0.6f);
+            Gfx.Text(sb, Assets.FontSmall, name, pos, new Color(150, 220, 160));
         }
     }
 
@@ -3467,5 +3515,19 @@ public class WorldScreen : Screen
 
         _playerVerts = [.. verts];
         _playerIdx   = [.. idx];
+
+        // Other players (P3): the same shape (same indices) with a green tunic, so you can tell
+        // yourself apart in a crowd.
+        var others = new List<VertexPositionColorTexture>();
+        var unusedIdx = new List<int>();
+        MeshBuilder.AddBox(others, unusedIdx,
+            new Vector3(-0.3f, 0f,    -0.2f),
+            new Vector3( 0.3f, 1.4f,   0.2f),
+            new Color(60, 140, 85), new Color(35, 95, 55));
+        MeshBuilder.AddBox(others, unusedIdx,
+            new Vector3(-0.2f, 1.4f,  -0.2f),
+            new Vector3( 0.2f, 1.85f,  0.2f),
+            new Color(220, 175, 135), new Color(180, 140, 105));
+        _otherPlayerVerts = [.. others];
     }
 }

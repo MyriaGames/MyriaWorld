@@ -53,7 +53,7 @@ public class WorldReplicaTests
                                       int? target = null, params MonsterState[] monsters) =>
         new(1, 0.5f, seq,
             new PlayerState(x, z, 0f, face, hp, 100, 10, 20, dead, target, false, new() { ["strike"] = 1f }, [], [1]),
-            monsters.ToList());
+            monsters.ToList(), []);
 
     private static MonsterState Mob(int id, float x, float z, int hp = 30) => new(id, 5, x, z, 0f, hp, 30, 0, false, false, 0f);
 
@@ -159,6 +159,43 @@ public class WorldReplicaTests
         r.ApplySnapshot(Snap(50, 50));                                       // gone from the face
         Assert.Empty(r.MonstersOnFace(0));
         Assert.Null(r.FindMonster(7));
+    }
+
+    // ── Other players (P3) ────────────────────────────────────────────────────
+
+    private static OtherPlayerState Ally(int id, float x, float z, int hp = 80, bool dead = false) =>
+        new(id, $"Ally{id}", "Knight", 3, x, z, 0f, 0, hp, 100, dead, 7, true);
+
+    [Fact]
+    public void OtherPlayers_AreMirrored_Interpolated_AndDroppedWhenOutOfRange()
+    {
+        var r = NewReplica();
+        r.ApplySnapshot(Snap(50, 50) with { Players = [Ally(2, 60, 50)] });
+        var ally = Assert.Single(r.OtherPlayers);
+        Assert.Equal(("Ally2", "Knight", 3, 80, 7, true), (ally.Name, ally.Class, ally.Level, ally.Hp, ally.TargetId, ally.Attacking));
+        Assert.Equal(60, ally.Position.X, 3);                               // first sight: where they are
+
+        r.ApplySnapshot(Snap(50, 50) with { Players = [Ally(2, 62, 50, hp: 40)] });
+        Assert.Same(ally, Assert.Single(r.OtherPlayers));
+        Assert.Equal(40, ally.Hp);
+        r.Tick(0.02f);
+        Assert.InRange(ally.Position.X, 60.01f, 61.99f);                    // walking, smoothed
+        for (int i = 0; i < 30; i++) r.Tick(0.05f);
+        Assert.Equal(62, ally.Position.X, 1);
+
+        r.ApplySnapshot(Snap(50, 50) with { Players = [Ally(2, 90, 50)] }); // far jump (travel): snaps
+        Assert.Equal(90, ally.Position.X, 3);
+
+        r.ApplySnapshot(Snap(50, 50));                                       // out of range
+        Assert.Empty(r.OtherPlayers);
+    }
+
+    [Fact]
+    public void OtherPlayers_NeverIncludeTheLocalPlayer()
+    {
+        var r = NewReplica();
+        r.ApplySnapshot(Snap(50, 50) with { Players = [Ally(1, 50, 50), Ally(3, 55, 50)] });
+        Assert.Equal(3, Assert.Single(r.OtherPlayers).Id);
     }
 
     // ── Events ────────────────────────────────────────────────────────────────

@@ -75,6 +75,8 @@
   "mono.world.aoe_hit": "AoE -{0} ({1} hit)",
   "mono.world.heal_hp": "+{0} HP",
   "mono.world.defeated": "Defeated! +{0} EXP",
+  "mono.world.defeated_fallen": "Finished off by the others",
+  "mono.world.player_label": "{0} (Lv {1})",
   "mono.world.quest_complete": "Quest complete: {0}",
   "mono.world.gold_gain": "+{0} Gold",
   "mono.world.nothing_nearby": "Nothing nearby",
