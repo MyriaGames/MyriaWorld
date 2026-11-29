@@ -41,7 +41,8 @@ public static class WorldDecorationSpawner
         var wps = new List<WorldWaypoint>();
 
         for (int fi = 0; fi < navMesh.Faces.Length; fi++)
-            SpawnFace(navMesh, fi, heights, v, i, bl, wps);
+            if (!Myria.Mono.Lib.Navigation.GuildPlots.IsInterior(navMesh.Faces[fi]))   // interiors get walls instead
+                SpawnFace(navMesh, fi, heights, v, i, bl, wps);
 
         return ([.. v], [.. i], bl, wps);
     }

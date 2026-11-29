@@ -73,6 +73,7 @@ public class WorldScreen : Screen
     private GuildInfo? _lastGuildInfo;
     /// <summary>Disband was clicked once; a second click before this time confirms it.</summary>
     private double _disbandArmedUntil;
+    private Myria.Mono.Lib.Navigation.GuildPlots? _plots;
     /// <summary>The own shop's window is wanted (MP6); it shows once the realm sent the shop.</summary>
     private bool _ownShopOpen;
     /// <summary>The movement the player holds this frame; online it's sent once at the end of the
@@ -161,6 +162,9 @@ public class WorldScreen : Screen
     // ── Static world decorations ──────────────────────────────────────────────
     private VertexPositionColorTexture[] _decoVerts = [];
     private int[]                        _decoIdx   = [];
+    // Guild interiors' walls (MP7 slice 3), built once.
+    private VertexPositionColor[] _interiorVerts = [];
+    private int[]                 _interiorIdx   = [];
 
     // ── Buildings (NPC placement) ─────────────────────────────────────────────
     private IReadOnlyList<WorldBuilding> _buildings = [];
@@ -288,6 +292,8 @@ public class WorldScreen : Screen
         _spawnZones = new SpawnZoneDecals();
         _spawnZones.Build(gd, _navMesh, _heights, _spawnLayout);
         (_decoVerts, _decoIdx, _buildings, _waypoints) = WorldDecorationSpawner.Build(_navMesh, _heights);
+        (_interiorVerts, _interiorIdx) = InteriorWalls.Build(_navMesh);
+        _plots = Myria.Mono.Lib.Navigation.GuildPlots.From(_navMesh);
 
         // Offline, actions run here on the local character (online: RemoteGameActions, set up
         // with the world host below).
@@ -565,6 +571,12 @@ public class WorldScreen : Screen
             if (IsNearLoot())
             {
                 TryPickupNearbyLoot();
+                _prevMouse = ms; _prevKb = kb; return;
+            }
+
+            if (GuildDoorAction() is { } door)
+            {
+                if (door) _remote!.EnterGuildHall(); else _remote!.LeaveGuildHall();
                 _prevMouse = ms; _prevKb = kb; return;
             }
 
@@ -934,6 +946,11 @@ public class WorldScreen : Screen
                 if (line.Code == ChatCodes.GuildRefused && args.Length > 0) args[0] = L($"mono.guild.reason.{args[0]}");
                 if (line.Code == ChatCodes.GuildRankChanged && args.Length > 1) args[1] = L($"mono.guild.rank.{args[1]}");
                 if (line.Code == ChatCodes.GuildApplications && args.Length > 0) args[0] = L($"mono.guild.apps_state.{args[0]}");
+                if (line.Code == ChatCodes.GuildHallAcquired && args.Length > 0) args[0] = L($"mono.guild.hall_type.{args[0]}");
+                if (line.Code is ChatCodes.GuildRoomBuilt or ChatCodes.GuildRoomRank && args.Length > 0) args[0] = L($"mono.guild.room.{args[0]}");
+                if (line.Code == ChatCodes.GuildRoomRank && args.Length > 1) args[1] = L($"mono.guild.rank.{args[1]}");
+                if (line.Code == ChatCodes.GuildDonated && args.Length > 1 && long.TryParse(args[1].ToString(), out long gift))
+                    args[1] = new Money(gift).ToString();
                 if (line.Code is ChatCodes.ShopRefused or ChatCodes.ShopOpened) _shopRequested = false;
                 if (line.Code == ChatCodes.ShopRefused && _remote?.MyShop is null) _ownShopOpen = false;
                 _chat.Add(LF($"mono.chat.{line.Code}", args), ChatSystemColor);
@@ -1108,6 +1125,9 @@ public class WorldScreen : Screen
             case "demote":  remote.DemoteInGuild(cmd.Target!); break;
             case "leader":  remote.TransferGuildLeader(cmd.Target!); break;
             case "disband": remote.DisbandGuild(); break;
+            case "buyhouse":  remote.BuyGuildHouse(); break;
+            case "foundbase": remote.FoundGuildBase(); break;
+            case "donate":    remote.DonateToGuild(long.Parse(cmd.Target!) * Myria.Mono.Lib.Guilds.GuildHallRules.Silver); break;
         }
     }
 
@@ -1161,6 +1181,16 @@ public class WorldScreen : Screen
             case Myria.Mono.UI.GuildActionKind.ToggleApplications when info.Guild is { } g:
                 remote.SetGuildApplications(!g.ApplicationsOpen);
                 break;
+            case Myria.Mono.UI.GuildActionKind.ShowHall:  _guildWindow.ShowHall(); break;
+            case Myria.Mono.UI.GuildActionKind.BuyHouse:  remote.BuyGuildHouse(); break;
+            case Myria.Mono.UI.GuildActionKind.FoundBase: remote.FoundGuildBase(); break;
+            case Myria.Mono.UI.GuildActionKind.Donate:    remote.DonateToGuild(a.Amount); break;
+            case Myria.Mono.UI.GuildActionKind.BuildRoom: remote.BuildGuildRoom((GuildRoomType)a.Id); break;
+            case Myria.Mono.UI.GuildActionKind.RankUp or Myria.Mono.UI.GuildActionKind.RankDown
+                when info.Guild?.Hall?.Rooms.FirstOrDefault(x => (int)x.Room == a.Id) is { } room:
+                var next = room.MinRank + (a.Kind == Myria.Mono.UI.GuildActionKind.RankUp ? 1 : -1);
+                if (next is >= GuildRank.Member and <= GuildRank.Leader) remote.SetGuildRoomRank(room.Room, next);
+                break;
             case Myria.Mono.UI.GuildActionKind.Close:      _guildOpen = false; break;
         }
     }
@@ -1171,6 +1201,66 @@ public class WorldScreen : Screen
     private bool _shopRequested;
 
     private bool IsMe(string name) => string.Equals(name, _player.Name, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Standing in a guild interior (MP7 slice 3): no weather, no night sky.</summary>
+    private bool Indoors => _plots?.IsInterior(_currentFace) == true;
+
+    /// <summary>At the own guild's door (true: go in) or the hall's way out (false: leave), else null.</summary>
+    private bool? GuildDoorAction()
+    {
+        if (_remote == null || _plots == null) return null;
+        var me = new System.Numerics.Vector2(_pos.X, _pos.Z);
+        if (_plots.RoomAt(_currentFace) is { Room: GuildRoomType.GatheringPlace, Plot: var plot })
+            return System.Numerics.Vector2.Distance(me, _plots.ExitDoor(plot)) <= Myria.Mono.Lib.Guilds.GuildHallRules.DoorRange ? false : null;
+        string? myTag = _remote.Guild?.Guild?.Tag;
+        if (myTag is null) return null;
+        return _remote.GuildDoors.Any(d => d.Tag == myTag
+            && System.Numerics.Vector2.Distance(me, new(d.X, d.Z)) <= Myria.Mono.Lib.Guilds.GuildHallRules.DoorRange) ? true : null;
+    }
+
+    private void DrawGuildDoor(GraphicsDevice gd, GuildDoorState door)
+    {
+        // A door frame: two posts and a lintel, green for houses, brown for bases.
+        var col = door.Type == GuildPropertyType.House ? new Color(70, 140, 90) : new Color(130, 95, 60);
+        float x = door.X, z = door.Z;
+        float y = TerrainHeights.GetHeight(_heights, _navMesh, _navMesh.FindFaceIndex(new System.Numerics.Vector2(x, z)), x, z);
+        var verts = new List<VertexPositionColor>();
+        var idx = new List<int>();
+        void Box(float x0, float x1, float y0, float y1, float z0, float z1)
+        {
+            int n = verts.Count;
+            foreach (var (bx, by, bz) in new[] { (x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0), (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1) })
+                verts.Add(new(new Vector3(bx, by, bz), col));
+            foreach (var (a, b, c, d) in new[] { (0, 1, 2, 3), (5, 4, 7, 6), (4, 0, 3, 7), (1, 5, 6, 2), (3, 2, 6, 7), (4, 5, 1, 0) })
+                idx.AddRange([n + a, n + b, n + c, n + a, n + c, n + d, n + a, n + c, n + b, n + a, n + d, n + c]);
+        }
+        Box(x - 1.3f, x - 1.0f, y, y + 3f, z - 0.15f, z + 0.15f);
+        Box(x + 1.0f, x + 1.3f, y, y + 3f, z - 0.15f, z + 0.15f);
+        Box(x - 1.3f, x + 1.3f, y + 3f, y + 3.4f, z - 0.15f, z + 0.15f);
+        _effect.World = Matrix.Identity;
+        foreach (var pass in _effect.CurrentTechnique.Passes)
+        {
+            pass.Apply();
+            gd.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, verts.ToArray(), 0, verts.Count, idx.ToArray(), 0, idx.Count / 3);
+        }
+    }
+
+    private void DrawGuildDoorLabels(SpriteBatch sb)
+    {
+        if (_remote == null) return;
+        var gd = ScreenManager.Instance.GraphicsDevice;
+        foreach (var door in _remote.GuildDoors)
+        {
+            float y = TerrainHeights.GetHeight(_heights, _navMesh, _navMesh.FindFaceIndex(new System.Numerics.Vector2(door.X, door.Z)), door.X, door.Z);
+            Vector3 screen = gd.Viewport.Project(new Vector3(door.X, y + 3.9f, door.Z), _lastProj, _lastView, Matrix.Identity);
+            if (screen.Z >= 1f) continue;
+            string text = Assets.SafeString(LF("mono.guild.door_label", door.Tag, L($"mono.guild.hall_type.{door.Type}")));
+            var size = Assets.FontSmall.MeasureString(text);
+            var pos = new Vector2(screen.X - size.X / 2f, screen.Y - size.Y);
+            Gfx.Text(sb, Assets.FontSmall, text, pos + Vector2.One, Color.Black * 0.6f);
+            Gfx.Text(sb, Assets.FontSmall, text, pos, new Color(150, 220, 160));
+        }
+    }
 
     /// <summary>The shop stall within reach, if any (the nearest).</summary>
     private ShopSpotState? NearbyShop()
@@ -1907,7 +1997,20 @@ public class WorldScreen : Screen
         foreach (var spot in _host.LootSpots)
             DrawLootDrop(gd, spot);
         if (_remote != null)
+        {
             foreach (var stall in _remote.ShopSpots) DrawShopStall(gd, stall);
+            foreach (var door in _remote.GuildDoors) DrawGuildDoor(gd, door);
+        }
+        if (_interiorIdx.Length > 0)
+        {
+            _effect.World = Matrix.Identity;
+            foreach (var pass in _effect.CurrentTechnique.Passes)
+            {
+                pass.Apply();
+                gd.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _interiorVerts, 0, _interiorVerts.Length,
+                                             _interiorIdx, 0, _interiorIdx.Length / 3);
+            }
+        }
         _effect.TextureEnabled = true;
 
         // Waypoint shrines (geometry baked into decoVerts, but WorldWaypoint also has its own mesh)
@@ -1944,10 +2047,10 @@ public class WorldScreen : Screen
         sb.Begin();
         // Day/night tint over the 3D world, under the HUD
         Color nightTint = _dayNight.GetOverlayColor();
-        if (nightTint.A > 0)
+        if (nightTint.A > 0 && !Indoors)
             Gfx.Rect(sb, 0, 0, _sw, _sh, nightTint);
         // Weather overlay (atmospheric darkening + rain drops)
-        _weather.DrawOverlay(sb, _sw, _sh);
+        if (!Indoors) _weather.DrawOverlay(sb, _sw, _sh);
         DrawHud(sb);
         if (_remote != null)
         {
@@ -1983,6 +2086,7 @@ public class WorldScreen : Screen
             DrawNodeLabels(sb);
             DrawOtherPlayerLabels(sb);
             DrawShopLabels(sb);
+            DrawGuildDoorLabels(sb);
         }
 
         DrawSavedFlash(sb);
@@ -2203,6 +2307,11 @@ public class WorldScreen : Screen
             Color   promptCol  = Color.White;
             if (nearNpc != null)   { prompt = LF("mono.world.talk_to", nearNpc.Name); promptCol = new Color(80, 200, 120); }
             else if (nearLoot)     { prompt = L("mono.world.pick_up");                 promptCol = Theme.GoldSoft; }
+            else if (GuildDoorAction() is { } door)
+            {
+                prompt = L(door ? "mono.guild.prompt_enter" : "mono.guild.prompt_leave");
+                promptCol = new Color(120, 220, 140);
+            }
             else if (NearbyShop() is { } stall)
             {
                 prompt = !stall.Open || IsMe(stall.Owner) ? L("mono.shop.prompt_own") : LF("mono.shop.prompt", stall.Owner);

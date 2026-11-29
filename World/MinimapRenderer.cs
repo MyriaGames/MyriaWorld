@@ -17,12 +17,17 @@ public sealed class MinimapRenderer : IDisposable
     private RenderTarget2D? _bg;
     private float _cx, _cz, _span;
 
+    /// <summary>The vertices of the overworld's faces (guild interiors lie far outside it).</summary>
+    internal static IEnumerable<System.Numerics.Vector2> OverworldVertices(NavMesh mesh)
+        => mesh.Faces.Where(f => !Myria.Mono.Lib.Navigation.GuildPlots.IsInterior(f))
+                     .SelectMany(f => f.VertexIndices).Distinct().Select(i => mesh.Vertices[i]);
+
     public void Build(GraphicsDevice gd, NavMesh mesh, BasicEffect effect)
     {
         // World bounds from vertex data
         float minX = float.MaxValue, maxX = float.MinValue;
         float minZ = float.MaxValue, maxZ = float.MinValue;
-        foreach (var v in mesh.Vertices)
+        foreach (var v in OverworldVertices(mesh))
         {
             if (v.X < minX) minX = v.X;
             if (v.X > maxX) maxX = v.X;
@@ -38,6 +43,7 @@ public sealed class MinimapRenderer : IDisposable
         var idx   = new List<int>();
         foreach (var face in mesh.Faces)
         {
+            if (Myria.Mono.Lib.Navigation.GuildPlots.IsInterior(face)) continue;   // far away, own scene
             Color c    = NavMeshRenderer.TerrainColor(face.Terrain);
             int   base_ = verts.Count;
             foreach (int vi in face.VertexIndices)

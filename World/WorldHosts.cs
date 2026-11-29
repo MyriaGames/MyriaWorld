@@ -251,6 +251,16 @@ public sealed class RemoteWorldHost : IWorldHost
     public void ApproveGuildApplication(int id) => Send(WorldHubNames.ApproveGuildApplication, id);
     public void RejectGuildApplication(int id) => Send(WorldHubNames.RejectGuildApplication, id);
     public void SetGuildApplications(bool open) => SendMany(WorldHubNames.SetGuildApplications, open);
+    public void BuyGuildHouse() => Send(WorldHubNames.BuyGuildHouse);
+    public void FoundGuildBase() => Send(WorldHubNames.FoundGuildBase);
+    public void BuildGuildRoom(GuildRoomType room) => Send(WorldHubNames.BuildGuildRoom, room);
+    public void SetGuildRoomRank(GuildRoomType room, GuildRank rank) => SendMany(WorldHubNames.SetGuildRoomRank, room, rank);
+    public void DonateToGuild(long bronze) => Send(WorldHubNames.DonateToGuild, bronze);
+    public void EnterGuildHall() => Send(WorldHubNames.EnterGuildHall);
+    public void LeaveGuildHall() => Send(WorldHubNames.LeaveGuildHall);
+
+    /// <summary>Guild doors in sight as of the last snapshot.</summary>
+    public IReadOnlyList<GuildDoorState> GuildDoors => _replica.GuildDoors;
 
     // ── Player shops (MP6) ────────────────────────────────────────────────────
 

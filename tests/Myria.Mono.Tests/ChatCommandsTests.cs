@@ -55,6 +55,9 @@ public class ChatCommandsTests
     [InlineData("/Guild PROMOTE Brom extra", "promote", "Brom")]
     [InlineData("/guild accept", "accept", null)]
     [InlineData("/guild disband", "disband", null)]
+    [InlineData("/guild buyhouse", "buyhouse", null)]
+    [InlineData("/guild foundbase", "foundbase", null)]
+    [InlineData("/guild donate 25", "donate", "25")]
     public void GuildCommands(string typed, string sub, string? target)
     {
         var c = ChatCommands.Parse(typed);
@@ -67,6 +70,7 @@ public class ChatCommandsTests
         Assert.Equal(ChatCommandKind.Incomplete, ChatCommands.Parse("/guild create IRW").Kind);
         Assert.Equal(ChatCommandKind.Incomplete, ChatCommands.Parse("/guild kick").Kind);
         Assert.Equal(ChatCommandKind.Incomplete, ChatCommands.Parse("/guild apply").Kind);
+        Assert.Equal(ChatCommandKind.Incomplete, ChatCommands.Parse("/guild donate lots").Kind);
         Assert.Equal(ChatCommandKind.Unknown, ChatCommands.Parse("/guild dance").Kind);
     }
 

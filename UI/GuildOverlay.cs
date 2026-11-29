@@ -10,11 +10,13 @@ public enum GuildActionKind
 {
     None, Select, Promote, Demote, Kick, MakeLeader, Leave, Disband, Accept, Decline, Close,
     ShowRoster, ShowApplications, Approve, Reject, ToggleApplications,
+    ShowHall, BuildRoom, RankUp, RankDown, Donate, BuyHouse, FoundBase,
 }
 
 /// <summary>What a click in the guild window asks for. <see cref="Name"/>: the member it's about;
-/// <see cref="Id"/>: the invite (Accept, Decline) or application (Approve, Reject).</summary>
-public readonly record struct GuildAction(GuildActionKind Kind, string? Name = null, int Id = 0);
+/// <see cref="Id"/>: the invite (Accept, Decline), application (Approve, Reject) or
+/// <see cref="GuildRoomType"/> (room actions); <see cref="Amount"/>: bronze (Donate).</summary>
+public readonly record struct GuildAction(GuildActionKind Kind, string? Name = null, int Id = 0, long Amount = 0);
 
 /// <summary>
 /// The guild window (MP7, online only). In a guild: name, tag, treasury, the roster (rank, level,
@@ -33,10 +35,16 @@ public sealed class GuildOverlay
     public string? Selected { get; private set; }
     /// <summary>Showing the applications instead of the roster (officers).</summary>
     public bool ShowingApplications { get; private set; }
+    /// <summary>Showing the guild's house or base.</summary>
+    public bool ShowingHall { get; private set; }
 
-    public void Reset() { _scroll = 0; Selected = null; ShowingApplications = false; }
+    /// <summary>Donation buttons, in bronze: 1, 10 and 100 silver.</summary>
+    public static readonly long[] DonationSteps = [1_000, 10_000, 100_000];
+
+    public void Reset() { _scroll = 0; Selected = null; ShowingApplications = false; ShowingHall = false; }
     public void Select(string? name) => Selected = name;
-    public void Show(bool applications) { ShowingApplications = applications; _scroll = 0; }
+    public void Show(bool applications) { ShowingApplications = applications; ShowingHall = false; _scroll = 0; }
+    public void ShowHall() { ShowingHall = true; ShowingApplications = false; _scroll = 0; }
     public void Scroll(int notches, int count) => _scroll = Math.Clamp(_scroll - notches, 0, Math.Max(0, count - ListRows));
 
     public GuildAction Click(Point at)
@@ -56,7 +64,8 @@ public sealed class GuildOverlay
         Gfx.Border(sb, r, Theme.Gold);
         if (info.Guild is { } guild)
         {
-            if (ShowingApplications && guild.Applications is { } apps) DrawApplications(sb, r, guild, apps, mouse);
+            if (ShowingHall) DrawHall(sb, r, guild, mouse);
+            else if (ShowingApplications && guild.Applications is { } apps) DrawApplications(sb, r, guild, apps, mouse);
             else DrawGuild(sb, r, guild, me, mouse);
         }
         else DrawInvites(sb, r, info.Invites, mouse);
@@ -135,10 +144,96 @@ public sealed class GuildOverlay
 
         if (guild.Applications is { } apps)
         {
-            var show = new Rectangle(x + 150, r.Bottom - 40, 170, 28);
+            var show = new Rectangle(x + 150, r.Bottom - 40, 150, 28);
             Button(sb, show, LF("mono.guild.applications", apps.Count), show.Contains(mouse));
             _hits.Add((show, new GuildAction(GuildActionKind.ShowApplications)));
         }
+        var hallButton = new Rectangle(x + 310, r.Bottom - 40, 90, 28);
+        Button(sb, hallButton, L("mono.guild.hall"), hallButton.Contains(mouse));
+        _hits.Add((hallButton, new GuildAction(GuildActionKind.ShowHall)));
+    }
+
+    private void DrawHall(SpriteBatch sb, Rectangle r, GuildState guild, Point mouse)
+    {
+        var small = Assets.FontSmall;
+        Header(sb, r, guild, mouse);
+        int x = r.X + Pad, top = r.Y + ListTop, w = Width - 2 * Pad;
+        bool ward = guild.MyRank >= GuildRank.Ward;
+
+        if (guild.Hall is not { } hall)
+        {
+            Gfx.Text(sb, small, L("mono.guild.no_hall"), new Vector2(x, top), Theme.Gold);
+            Gfx.Text(sb, small, LF("mono.guild.hall_house_info", new Money(Myria.Mono.Lib.Guilds.GuildHallRules.HousePrice).ToString()),
+                     new Vector2(x, top + 24), Theme.Foreground);
+            Gfx.Text(sb, small, L("mono.guild.hall_base_info"), new Vector2(x, top + 44), Theme.Foreground);
+            if (guild.MyRank == GuildRank.Leader)
+            {
+                var house = new Rectangle(x, top + 76, 200, 28);
+                var camp  = new Rectangle(x + 210, top + 76, 200, 28);
+                Button(sb, house, L("mono.guild.buy_house"), house.Contains(mouse));
+                Button(sb, camp, L("mono.guild.found_base"), camp.Contains(mouse));
+                _hits.Add((house, new GuildAction(GuildActionKind.BuyHouse)));
+                _hits.Add((camp, new GuildAction(GuildActionKind.FoundBase)));
+            }
+            else Gfx.Text(sb, small, L("mono.guild.hall_leader_only"), new Vector2(x, top + 80), Theme.ForegroundDim);
+        }
+        else
+        {
+            string where = hall.Place is { } place ? LF("mono.guild.hall_at", L($"mono.guild.hall_type.{hall.Type}"), place)
+                                                   : L($"mono.guild.hall_type.{hall.Type}");
+            Gfx.Text(sb, small, Assets.SafeString(where), new Vector2(x, top), Theme.Gold);
+            Gfx.Rect(sb, x, top + 18, w, 1, Theme.Gold * 0.4f);
+            for (int i = 0; i < hall.Rooms.Count; i++)
+            {
+                var room = hall.Rooms[i];
+                int y = top + 26 + i * 32;
+                var col = room.Built ? Theme.Foreground : Theme.ForegroundDim;
+                Gfx.Text(sb, small, L($"mono.guild.room.{room.Room}"), new Vector2(x + 4, y + 6), col);
+                if (room.Built)
+                {
+                    Gfx.Text(sb, small, LF("mono.guild.room_min_rank", L($"mono.guild.rank.{room.MinRank}")), new Vector2(x + 180, y + 6), col);
+                    if (ward && room.Room != GuildRoomType.LeaderOffice)
+                    {
+                        var down = new Rectangle(x + 380, y + 2, 26, 24);
+                        var up   = new Rectangle(x + 410, y + 2, 26, 24);
+                        Button(sb, down, "-", down.Contains(mouse));
+                        Button(sb, up, "+", up.Contains(mouse));
+                        _hits.Add((down, new GuildAction(GuildActionKind.RankDown, Id: (int)room.Room)));
+                        _hits.Add((up, new GuildAction(GuildActionKind.RankUp, Id: (int)room.Room)));
+                    }
+                }
+                else
+                {
+                    string cost = hall.Type == GuildPropertyType.House
+                        ? new Money(Myria.Mono.Lib.Guilds.GuildHallRules.HouseRoomPrice(room.Room)).ToString()
+                        : string.Join(", ", Myria.Mono.Lib.Guilds.GuildHallRules.BaseRoomCost(room.Room)
+                                .Select(c => $"{c.Amount} {WorldDataService.GetItemName(c.ItemId)}"));
+                    Gfx.Text(sb, small, Assets.SafeString(LF("mono.guild.room_cost", cost)), new Vector2(x + 180, y + 6), col);
+                    if (ward)
+                    {
+                        var build = new Rectangle(x + w - 110, y + 2, 110, 24);
+                        Button(sb, build, L("mono.guild.build"), build.Contains(mouse));
+                        _hits.Add((build, new GuildAction(GuildActionKind.BuildRoom, Id: (int)room.Room)));
+                    }
+                }
+            }
+        }
+
+        // Donations: anyone in the guild.
+        int dy = r.Bottom - 76;
+        Gfx.Text(sb, small, L("mono.guild.donate"), new Vector2(x, dy + 6), Theme.Gold);
+        int dx = x + 90;
+        foreach (long step in DonationSteps)
+        {
+            var b = new Rectangle(dx, dy, 90, 26);
+            Button(sb, b, "+" + new Money(step).ToString(), b.Contains(mouse));
+            _hits.Add((b, new GuildAction(GuildActionKind.Donate, Amount: step)));
+            dx += 96;
+        }
+
+        var back = new Rectangle(x, r.Bottom - 40, 140, 28);
+        Button(sb, back, L("mono.guild.back_to_roster"), back.Contains(mouse));
+        _hits.Add((back, new GuildAction(GuildActionKind.ShowRoster)));
     }
 
     private void DrawApplications(SpriteBatch sb, Rectangle r, GuildState guild, List<GuildApplicationState> apps, Point mouse)

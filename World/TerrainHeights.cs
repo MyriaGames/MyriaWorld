@@ -141,6 +141,7 @@ public static class TerrainHeights
         "city"    =>  0f,
         "cave"    =>  0f,
         "dungeon" =>  0f,
+        "interior" => 0f,
         _         =>  2f
     };
 
@@ -153,6 +154,7 @@ public static class TerrainHeights
         "city"    => 0.4f,
         "cave"    => 0.0f,
         "dungeon" => 0.0f,
+        "interior" => 0.0f,
         _         => 1.0f
     };
 

@@ -61,7 +61,7 @@ public sealed class WorldMapOverlay : IDisposable
 
         float minX = float.MaxValue, maxX = float.MinValue;
         float minZ = float.MaxValue, maxZ = float.MinValue;
-        foreach (var v in mesh.Vertices)
+        foreach (var v in Myria.Mono.World.MinimapRenderer.OverworldVertices(mesh))
         {
             if (v.X < minX) minX = v.X;  if (v.X > maxX) maxX = v.X;
             if (v.Y < minZ) minZ = v.Y;  if (v.Y > maxZ) maxZ = v.Y;
@@ -87,7 +87,7 @@ public sealed class WorldMapOverlay : IDisposable
             }
             int c = face.VertexIndices.Length;
             _centroids[fi] = new Vector2(sx / c, sz / c);
-            _labels[fi]    = face.RoomName;
+            _labels[fi]    = Myria.Mono.Lib.Navigation.GuildPlots.IsInterior(face) ? "" : face.RoomName;
         }
 
         // ── pre-render navmesh to texture ─────────────────────────────────────
@@ -96,6 +96,7 @@ public sealed class WorldMapOverlay : IDisposable
         var idx   = new List<int>();
         foreach (var face in mesh.Faces)
         {
+            if (Myria.Mono.Lib.Navigation.GuildPlots.IsInterior(face)) continue;
             Color col   = NavMeshRenderer.TerrainColor(face.Terrain);
             int   baseV = verts.Count;
             foreach (int vi in face.VertexIndices)
