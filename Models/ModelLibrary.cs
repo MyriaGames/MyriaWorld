@@ -96,7 +96,6 @@ public sealed class ModelLibrary
     private readonly Dictionary<string, SkinnedModel?> _characters = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (StaticModel Model, VertexPositionColorTexture[] Verts)?> _props = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, AnimationClip> _clips = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, Dictionary<string, AnimationClip>> _ownClips = new(StringComparer.OrdinalIgnoreCase);
 
     public ModelConfig Config { get; }
 
@@ -157,27 +156,45 @@ public sealed class ModelLibrary
         return null;
     }
 
+    /// <summary>A character file parsed (mesh, skeleton, its own clips) - CPU only, so it can run on a
+    /// background thread. Each file is parsed once, whoever asks first; others wait for that parse.</summary>
+    private sealed record Parsed(SkinnedModel? Model, Dictionary<string, AnimationClip> Clips);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<Parsed>> _parsed = new(StringComparer.OrdinalIgnoreCase);
+
+    private Parsed Parse(string name) => _parsed.GetOrAdd(name, n => new Lazy<Parsed>(() =>
+    {
+        SkinnedModel? model = null;
+        var clips = new Dictionary<string, AnimationClip>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            if (ModelPath(n) is { } path) { model = SkinnedModel.Load(path); clips = AnimationClip.LoadAll(path); }
+        }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[models] character {n}: {ex.Message}"); }
+        return new Parsed(model, clips);
+    }, LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+
+    /// <summary>Parses every character model models.json names (classes, NPCs, monsters) on background
+    /// threads, so a monster walking into view for the first time doesn't stall a frame for the file
+    /// (50-600 ms each). Textures are still made on the main thread when a model is first used.</summary>
+    public Task PreloadInBackground()
+    {
+        var names = Config.Classes.Values.Concat(Config.Monsters.Values)
+            .Append(Config.ForClass(null)).Select(s => s.Model).Concat(Config.Npcs)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return Task.Run(() => Parallel.ForEach(names, n => Parse(n)));
+    }
+
     private SkinnedModel? Character(string name)
     {
         if (_characters.TryGetValue(name, out var cached)) return cached;
-        SkinnedModel? model = null;
-        try
-        {
-            if (ModelPath(name) is { } path) { model = SkinnedModel.Load(path); model.CreateTextures(_gd); }
-        }
-        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[models] character {name}: {ex.Message}"); }
+        var model = Parse(name).Model;
+        try { model?.CreateTextures(_gd); }   // main thread: the GraphicsDevice isn't thread-safe
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[models] textures {name}: {ex.Message}"); model = null; }
         return _characters[name] = model;
     }
 
     /// <summary>The animations inside a character's own file (Quaternius monsters bring theirs).</summary>
-    private Dictionary<string, AnimationClip> OwnClips(string name)
-    {
-        if (_ownClips.TryGetValue(name, out var cached)) return cached;
-        var clips = new Dictionary<string, AnimationClip>(StringComparer.OrdinalIgnoreCase);
-        try { if (ModelPath(name) is { } path) clips = AnimationClip.LoadAll(path); }
-        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[models] clips {name}: {ex.Message}"); }
-        return _ownClips[name] = clips;
-    }
+    private Dictionary<string, AnimationClip> OwnClips(string name) => Parse(name).Clips;
 
     private readonly Dictionary<string, StaticModel?> _scenery = new(StringComparer.OrdinalIgnoreCase);
 

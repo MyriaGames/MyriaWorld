@@ -307,6 +307,7 @@ public class WorldScreen : Screen
         _navRenderer = new NavMeshRenderer();
         _navRenderer.Build(gd, _navMesh, _heights);
         _models = Myria.Mono.Models.ModelLibrary.TryLoad(gd);
+        _ = _models?.PreloadInBackground();   // figures parse meanwhile; no hitch when one first appears
         _scenery = _models is null ? null : new SceneryPlacer(_models);
         _decorations = new WorldDecorations();
         _decorations.Build(gd, _navMesh, _heights, _scenery);

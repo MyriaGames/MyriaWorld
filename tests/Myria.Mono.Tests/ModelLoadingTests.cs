@@ -84,6 +84,19 @@ public class ModelLoadingTests
     }
 
     [Fact]
+    public void EveryCharacterModel_ParsesCorrectly_WhenLoadedInParallel()
+    {
+        // The library parses all figures on background threads at world load (no GPU involved).
+        var files = Directory.GetFiles(File("characters"), "*.glb").Concat(Directory.GetFiles(File("monsters"), "*.glb")).ToList();
+        var results = new System.Collections.Concurrent.ConcurrentDictionary<string, (int Verts, int Clips)>();
+        Parallel.ForEach(files, f => results[f] = (SkinnedModel.Load(f).VertexCount, AnimationClip.LoadAll(f).Count));
+        Assert.Equal(files.Count, results.Count);
+        foreach (var f in files.Take(5))   // the same as a plain sequential load
+            Assert.Equal(SkinnedModel.Load(f).VertexCount, results[f].Verts);
+        Assert.All(results.Values, r => Assert.True(r.Verts > 0));
+    }
+
+    [Fact]
     public void EveryClipASpecNames_Exists_InTheSharedFilesOrTheModelsOwn()
     {
         var cfg = ModelConfig.Parse(System.IO.File.ReadAllText(File("models.json")));
