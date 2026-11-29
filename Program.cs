@@ -1,3 +1,8 @@
+// Data/ (locales, models, sounds, saves, settings) is opened relative to the current directory,
+// so make that the game's own folder whatever started it (a shortcut without "Start in", a
+// launcher, the updater), as Myria.Wpf does in App.xaml.cs.
+try { Directory.SetCurrentDirectory(AppContext.BaseDirectory); } catch { /* keep the current one */ }
+
 // FG8: best-effort crash logging for anything Game1's own Update/Draw try/catch can't cover —
 // an exception thrown on another thread (background tasks) or during Initialize()/LoadContent()
 // before the game loop (and ErrorScreen) exist. These hooks can only log, not recover: by the
