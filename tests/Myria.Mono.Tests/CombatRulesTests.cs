@@ -90,13 +90,13 @@ public class CombatRulesTests
     public void Skills_UseLibsDamageAndHealRules_AtLeastOne()
     {
         var k = Knight(); var m = Dummy();
-        var strike = new Skill { Type = SkillType.Physical, ScalingFactor = 1.5f, StatToScaleFrom = "ATK" };
+        var strike = new Skill { Type = SkillType.Physical, Damage = 50f, StatToScaleFrom = "ATK" };
         Assert.Equal(CombatSystem.SkillDamage(k, strike, m), CombatRules.SkillDamage(k, strike, m));
 
-        var weak = new Skill { Type = SkillType.Physical, ScalingFactor = 0f };
-        Assert.Equal(1, CombatRules.SkillDamage(k, weak, m));
+        var weak = new Skill { Type = SkillType.Physical, Damage = 0f };
+        Assert.True(CombatRules.SkillDamage(k, weak, m) >= 1);
 
-        var heal = new Skill { IsHealing = true, ScalingFactor = 1f, StatToScaleFrom = "SPR" };
+        var heal = new Skill { IsHealing = true, Heal = 10f, StatToScaleFrom = "SPR" };
         Assert.Equal(CombatSystem.SkillHeal(k, heal), CombatRules.HealAmount(k, heal));
         Assert.True(CombatRules.ManaRegenAmount(k) >= 1);
     }
@@ -129,7 +129,7 @@ public class CombatRulesTests
     {
         var skill = new Skill
         {
-            Id = "test", ScalingFactor = 1f, StatToScaleFrom = "ATK",
+            Id = "test", Damage = 10f, StatToScaleFrom = "ATK",
             Effects =
             [
                 new SkillEffectEntry { EffectId = "stun_short" },

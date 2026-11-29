@@ -40,13 +40,11 @@ public class WorldSimTests
     private static readonly Room SafeRoom    = new("Town", "");
     private static readonly Room PlainsRoom  = new("Plains", "") { HasMonsters = true, Monsters = [Goblin()] };
 
-    private bool _night;
     private bool _room2Open = true;
 
     private WorldSim NewSim() => new(Mesh, SpawnZoneLayout.Build(Mesh, id => id is 1 or 3),
         roomById: id => id switch { 1 => MonsterRoom, 2 => SafeRoom, 3 => PlainsRoom, _ => null },
         canEnter: (_, room) => room != SafeRoom || _room2Open,
-        isNight:  () => _night,
         rng:      new Random(1));
 
     private static Character Knight(string name = "SimTest")
@@ -102,7 +100,7 @@ public class WorldSimTests
     // ── Spawning ──────────────────────────────────────────────────────────────
 
     [Fact]
-    public void MonstersSpawnOnce_PerFace_AndPlainsOnlyAtNight()
+    public void MonstersSpawnOnce_PerFace_AndPlainsByDayToo()
     {
         var sim = NewSim();
         var first = sim.MonstersOnFace(0);
@@ -110,9 +108,7 @@ public class WorldSimTests
         Assert.Same(first, sim.MonstersOnFace(0));
         Assert.Empty(sim.MonstersOnFace(1));        // room without monsters
 
-        Assert.Empty(sim.MonstersOnFace(2));        // plains by day...
-        _night = true;
-        Assert.NotEmpty(sim.MonstersOnFace(2));     // ...but not by night (day wasn't cached)
+        Assert.NotEmpty(sim.MonstersOnFace(2));     // open plains: no longer only at night
     }
 
     // ── Combat ────────────────────────────────────────────────────────────────
@@ -145,7 +141,7 @@ public class WorldSimTests
         var sim = NewSim();
         var c = Knight();
         var p = sim.AddPlayer(1, c, new Vector2(10, 10));
-        var skill = new Skill { Id = "strike", Target = SkillTarget.SingleEnemy, ManaCost = 1, ScalingFactor = 1f, Type = SkillType.Physical };
+        var skill = new Skill { Id = "strike", Target = SkillTarget.SingleEnemy, ManaCost = 1, Damage = 10f, Type = SkillType.Physical };
 
         Assert.Equal(SkillUse.NoTarget, sim.UseSkill(1, skill));
 
@@ -195,7 +191,7 @@ public class WorldSimTests
     private static Skill SkillWith(string effectId, string target = SkillTarget.SingleEnemy, float scaling = 0.1f)
         => new()
         {
-            Id = "fx_" + effectId, Target = target, ManaCost = 0, ScalingFactor = scaling,
+            Id = "fx_" + effectId, Target = target, ManaCost = 0, Damage = scaling * 100f,
             Type = SkillType.Physical, StatToScaleFrom = "ATK",
             Effects = [new SkillEffectEntry { EffectId = effectId }],
         };
@@ -204,7 +200,7 @@ public class WorldSimTests
     public void Monsters_RollTheirAttacks_TheRoguesInstinctDodgesThem()
     {
         var sim = new WorldSim(Mesh, SpawnZoneLayout.Build(Mesh, id => id == 1),
-            roomById: id => id == 1 ? MonsterRoom : null, canEnter: (_, _) => true, isNight: () => false,
+            roomById: id => id == 1 ? MonsterRoom : null, canEnter: (_, _) => true,
             rng: new FixedRandom(0.999f));
         var rogue = new Character("Rogue", new Stats()) { Class = CharacterClass.Rogue };
         rogue.CurrentHealth = rogue.MaxHealth;
@@ -273,7 +269,7 @@ public class WorldSimTests
         var sim = NewSim();
         var c = Knight();
         var p = sim.AddPlayer(1, c, new Vector2(150, 50));
-        var heal = new Skill { Id = "heal", Target = SkillTarget.Self, IsHealing = true, ScalingFactor = 1f };
+        var heal = new Skill { Id = "heal", Target = SkillTarget.Self, IsHealing = true, Heal = 10f };
 
         c.ActiveEffects.Add(new ActiveEffect { DefinitionId = "silence_short", Type = EffectType.Silence, TurnsRemaining = 2 });
         Assert.Equal(SkillUse.Silenced, sim.UseSkill(1, heal));
@@ -688,7 +684,7 @@ public class WorldSimTests
         foreach (int id in new[] { 1, 2, 3 }) sim.SetParty(id, 9);
         foreach (var p in new[] { healer, friend, farFriend, stranger }) p.Character.CurrentHealth = 10;
 
-        var prayer = new Skill { Id = "group_heal_test", Name = "Prayer", Target = SkillTarget.AllAllies, IsHealing = true, ScalingFactor = 1f };
+        var prayer = new Skill { Id = "group_heal_test", Name = "Prayer", Target = SkillTarget.AllAllies, IsHealing = true, Heal = 10f };
         Assert.Equal(SkillUse.Cast, sim.UseSkill(1, prayer));
 
         Assert.True(healer.Character.CurrentHealth > 10);

@@ -30,7 +30,9 @@ public interface IGameActions
     Task<GameActionResult>    AcceptQuestAsync(string questId);
     Task<GameActionResult>    TurnInQuestAsync(string questId);
 
-    Task<EquipItemResult>     EquipAsync(ItemRef item);
+    /// <param name="slot">A chosen slot (dropped on it), or null for the item's own.</param>
+    Task<EquipItemResult>     EquipAsync(ItemRef item, string? slot = null);
+    Task<GameActionResult>    UseItemAsync(ItemRef item);
     /// <param name="slot">An <c>EquipmentType</c> slot name: "Weapon", "Armor" or "Accessory".</param>
     Task<GameActionResult>    UnequipAsync(string slot);
 

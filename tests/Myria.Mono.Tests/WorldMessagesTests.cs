@@ -33,7 +33,7 @@ public class WorldMessagesTests
 
     private static WorldSim NewSim() => new(Mesh, SpawnZoneLayout.Build(Mesh, _ => true),
         roomById: id => id switch { 1 => Woods, 2 => Meadow, _ => null },
-        canEnter: (_, _) => true, isNight: () => false, rng: new Random(3));
+        canEnter: (_, _) => true, rng: new Random(3));
 
     private static Character Knight()
     {

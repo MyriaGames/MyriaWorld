@@ -48,6 +48,35 @@ public class LocalGameActionsTests
         Assert.Same(sword, _player.WeaponSlot);
     }
 
+[Fact]
+    public async Task Equip_IntoAChosenSlot_AsWhenDroppedOnIt_AndNotIntoAWrongOne()
+    {
+        var ring = (EquipmentItem)ItemFactory.CreateItem("imbued_ring")!;
+        _player.Inventory.AddItem(ring, _player);
+        Assert.Equal("wrong_slot", (await Actions.EquipAsync(new ItemRef("imbued_ring"), EquipmentType.Weapon)).Reason);
+
+        string third = EquipmentType.RingSlot(3);
+        Assert.True((await Actions.EquipAsync(new ItemRef("imbued_ring"), third)).Success);
+        Assert.Same(ring, _player.InSlot(third));
+    }
+
+    [Fact]
+    public async Task UseItem_DrinksOnePotion_ButNotInAFight()
+    {
+        var potions = ItemFactory.CreateItem("t1_healing_potion")!;
+        potions.StackSize = 3;
+        _player.Inventory.AddItem(potions, _player);
+        _player.CurrentHealth = 1;
+
+        _inCombat = true;
+        Assert.Equal("in_combat", (await Actions.UseItemAsync(new ItemRef("t1_healing_potion"))).Reason);
+        _inCombat = false;
+        Assert.True((await Actions.UseItemAsync(new ItemRef("t1_healing_potion"))).Success);
+        Assert.True(_player.CurrentHealth > 1);
+        Assert.Equal(2, _player.Inventory.Items.Where(i => i.Id == "t1_healing_potion").Sum(i => i.StackSize));
+        Assert.Equal("not_usable", (await Actions.UseItemAsync(new ItemRef(Sword))).Reason);
+    }
+
     private EquipmentItem NewSword(int upgradeLevel = 0)
     {
         var s = (EquipmentItem)ItemFactory.CreateItem(Sword)!;

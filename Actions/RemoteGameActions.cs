@@ -36,8 +36,11 @@ public sealed class RemoteGameActions(RemoteWorldHost host) : IGameActions
     public Task<GameActionResult> TurnInQuestAsync(string questId)
         => host.ActAsync(WorldHubNames.TurnInQuest, GameActionResult.Fail(Unreachable), questId);
 
-    public Task<EquipItemResult> EquipAsync(ItemRef item)
-        => host.ActAsync(WorldHubNames.Equip, new EquipItemResult(false, Unreachable), item);
+    public Task<EquipItemResult> EquipAsync(ItemRef item, string? slot = null)
+        => host.ActAsync(WorldHubNames.Equip, new EquipItemResult(false, Unreachable), item, slot);
+
+    public Task<GameActionResult> UseItemAsync(ItemRef item)
+        => host.ActAsync(WorldHubNames.UseItem, GameActionResult.Fail(Unreachable), item);
 
     public Task<GameActionResult> UnequipAsync(string slot)
         => host.ActAsync(WorldHubNames.Unequip, GameActionResult.Fail(Unreachable), slot);

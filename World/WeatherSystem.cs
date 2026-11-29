@@ -126,7 +126,8 @@ public sealed class WeatherSystem
         WeatherType.Cloudy    => (280f, 650f, new(0.62f, 0.66f, 0.72f), new Color( 68,  90, 112)),
         WeatherType.LightRain => (130f, 340f, new(0.52f, 0.57f, 0.65f), new Color( 55,  72,  92)),
         WeatherType.HeavyRain => ( 60f, 180f, new(0.38f, 0.42f, 0.50f), new Color( 42,  54,  68)),
-        WeatherType.Fog       => ( 20f,  90f, new(0.80f, 0.82f, 0.84f), new Color(145, 152, 158)),
+        // Fog thins the view without blinding: the near world stays clear, the distance fades out.
+        WeatherType.Fog       => ( 45f, 220f, new(0.70f, 0.73f, 0.76f), new Color(128, 136, 144)),
         WeatherType.Storm     => ( 40f, 130f, new(0.28f, 0.30f, 0.36f), new Color( 35,  42,  52)),
         _                     => (350f, 700f, new(0.70f, 0.75f, 0.80f), new Color( 85, 115, 145)),
     };
@@ -136,7 +137,7 @@ public sealed class WeatherSystem
         WeatherType.Cloudy    => new Color( 15,  20,  35,  30),
         WeatherType.LightRain => new Color( 15,  25,  45,  55),
         WeatherType.HeavyRain => new Color( 10,  18,  38,  95),
-        WeatherType.Fog       => new Color(175, 180, 185,  65),
+        WeatherType.Fog       => new Color(150, 156, 162,  28),
         WeatherType.Storm     => new Color(  8,  12,  28, 135),
         _                     => Color.Transparent,
     };

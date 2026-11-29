@@ -28,7 +28,7 @@ public class WaypointTests
         ]);
 
     private static WorldSim NewSim() => new(Mesh, SpawnZoneLayout.Build(Mesh, _ => false),
-        roomById: _ => null, canEnter: (_, _) => true, isNight: () => false, rng: new Random(1),
+        roomById: _ => null, canEnter: (_, _) => true, rng: new Random(1),
         waypoints: Waypoints.Build(Mesh));
 
     private static Character Knight()

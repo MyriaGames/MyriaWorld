@@ -26,7 +26,8 @@ public sealed class LocalGameActions(Character player, Func<int?> currentRoomId,
     public Task<NpcSellResult>       SellAsync(string npcId, ItemRef item, int quantity) => Done(_rules.Sell(npcId, item, quantity));
     public Task<GameActionResult>    AcceptQuestAsync(string questId) => Done(_rules.AcceptQuest(questId));
     public Task<GameActionResult>    TurnInQuestAsync(string questId) => Done(_rules.TurnInQuest(questId));
-    public Task<EquipItemResult>     EquipAsync(ItemRef item) => Done(_rules.Equip(item));
+    public Task<EquipItemResult>     EquipAsync(ItemRef item, string? slot = null) => Done(_rules.Equip(item, slot));
+    public Task<GameActionResult>    UseItemAsync(ItemRef item) => Done(_rules.UseItem(item));
     public Task<GameActionResult>    UnequipAsync(string slot) => Done(_rules.Unequip(slot));
     public Task<GameActionResult>    ChangeClassAsync(string npcId, string classId) => Done(_rules.ChangeClass(npcId, classId));
     public Task<GameActionResult>    SetActiveJobAsync(string npcId, string jobId) => Done(_rules.SetActiveJob(npcId, jobId));

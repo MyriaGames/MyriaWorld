@@ -246,8 +246,7 @@ public class WorldScreen : Screen
 
     // UI4: Inventory overlay
     private bool _showInventory;
-    private int  _inventoryPage;
-    private int  _inventorySelected = -1; // absolute item index; -1 = none
+    private readonly Myria.Mono.UI.InventoryOverlay _inventoryWindow = new();
 
     // Pause / ESC menu
     private bool  _showPause;
@@ -355,7 +354,6 @@ public class WorldScreen : Screen
             var sim = new WorldSim(_navMesh, _spawnLayout,
                 roomById:  WorldDataService.GetRoom,
                 canEnter:  WorldDataService.CanEnter,
-                isNight:   () => _dayNight.IsNight,
                 waypoints: Waypoints.Build(_navMesh));
             _host = new LocalWorldHost(sim, LocalPlayerId, _player, start, progress.DiscoveredWaypointRooms);
         }
@@ -446,10 +444,11 @@ public class WorldScreen : Screen
     private void StepWorld(float dt)
     {
         // Online the realm's time; offline the clock runs here (and so pauses with the world in
-        // menus). Night decides which plains spawn monsters, so it must move.
+        // menus).
         if (_host.Clock is { } clock) _dayNight.Clock.Set(clock.TimeOfDay);
         else _dayNight.Update(dt);
         _weather.Update(dt, _sw, _sh);   // visual only, local in both modes (not shared online yet)
+        _inventoryWindow.Update(dt);
         UpdateShots(dt);
         var posBefore = _simPlayer.Position;
         _host.Tick(dt);
@@ -550,7 +549,7 @@ public class WorldScreen : Screen
         // ESC — priority: close inventory → back from sub-panel → close NPC dialog → toggle pause
         if (WasKeyJustPressed(kb, Keys.Escape))
         {
-            if (_showInventory)      { _showInventory = false; _inventorySelected = -1; _prevKb = kb; return; }
+            if (_showInventory)      { _showInventory = false; _prevKb = kb; return; }
             if (_activeService != "") { _activeService = ""; _prevKb = kb; return; }
             if (_npcDialog != null)  { _npcDialog = null; _npcDialogFeedback = ""; _prevKb = kb; return; }
             _showPause = !_showPause;
@@ -653,18 +652,14 @@ public class WorldScreen : Screen
         if (KeyBinding.WasJustPressed(kb, _prevKb, kbb.ToggleInventory) || WasKeyJustPressed(kb, Keys.B))
         {
             _showInventory = !_showInventory;
-            _inventoryPage = 0;
+            _inventoryWindow.Reset();
         }
 
-        // Inventory page navigation
+        // The inventory window takes the mouse while open (the world goes on).
         if (_showInventory)
         {
-            const int perPage = 12;
-            int maxPage = Math.Max(0, (_player.Inventory.Items.Count - 1) / perPage);
-            if (WasKeyJustPressed(kb, Keys.PageDown)) _inventoryPage = Math.Min(_inventoryPage + 1, maxPage);
-            if (WasKeyJustPressed(kb, Keys.PageUp))   _inventoryPage = Math.Max(_inventoryPage - 1, 0);
-            if (WasKeyJustPressed(kb, Keys.Enter))    TryEquip(_inventorySelected);
-            HandleInventoryClick(ms);
+            if (_inventoryWindow.Handle(ms, _prevMouse, _player) is { } action) RunInventoryAction(action);
+            _prevMouse = ms;
             _prevKb = kb;
             return;   // block gameplay input while inventory is open
         }
@@ -1670,7 +1665,7 @@ public class WorldScreen : Screen
     }
 
     /// <summary>Views of the monsters on a face. The sim decides which monsters exist (spawning them
-    /// on first visit; open plains only at night).</summary>
+    /// on first visit, at any time of day).</summary>
     private List<WorldMonster> GetOrSpawnMonsters(int faceIndex)
     {
         var sims = _host.MonstersOnFace(faceIndex);
@@ -2161,7 +2156,7 @@ public class WorldScreen : Screen
                 _shopWindow.DrawOwn(sb, _sw, _sh, myShop, _player.Inventory.Items, Mouse.GetState().Position);
         }
         if (_isDead)          DrawDeathOverlay(sb);
-        if (_showInventory)   DrawInventoryOverlay(sb);
+        if (_showInventory)   _inventoryWindow.Draw(sb, _sw, _sh, _player, Mouse.GetState().Position);
         if (_showPause)       DrawPauseOverlay(sb);
         if (_npcDialog != null) DrawNpcDialog(sb);
         _dialogueOverlay.Draw(sb, _sw, _sh);
@@ -2324,11 +2319,11 @@ public class WorldScreen : Screen
         Gfx.Rect(sb, timeX - 6, timeY - 2, (int)timeSz.X + 12, (int)timeSz.Y + 4, new Color(0, 0, 0, 130));
         Gfx.Text(sb, Assets.FontSmall, timeStr, new Vector2(timeX, timeY), timeCol);
 
-        // ── Target panel (top-right, below the clock) ─────────────────────────
+        // ── Target panel (top centre), and below it who the monster is after ──
         if (_target != null)
         {
-            const int panelW = 220, panelH = 58;
-            int px = _sw - panelW - 14, py = timeY + (int)timeSz.Y + 8;
+            const int panelW = 260, panelH = 58;
+            int px = (_sw - panelW) / 2, py = 14;
             Gfx.Rect(sb, px, py, panelW, panelH, Theme.PanelBg);
             Gfx.Border(sb, new Rectangle(px, py, panelW, panelH),
                 _target.IsAlive ? Theme.Gold * 0.7f : Theme.Gold * 0.3f);
@@ -2348,10 +2343,21 @@ public class WorldScreen : Screen
                     new Vector2(px + (panelW - rtSz.X) / 2f, py + 34),
                     new Color(140, 140, 220));
             }
+
+            if (_target.IsAlive && TargetOf(_target) is { } victim)
+            {
+                bool me = string.Equals(victim, _player.Name, StringComparison.OrdinalIgnoreCase);
+                string line = Assets.SafeString(me ? L("mono.world.targeting_you") : LF("mono.world.targeting", victim));
+                var lSz = Assets.FontSmall.MeasureString(line);
+                var box = new Rectangle((int)((_sw - lSz.X) / 2f) - 8, py + panelH + 4, (int)lSz.X + 16, (int)lSz.Y + 4);
+                Gfx.Rect(sb, box, new Color(0, 0, 0, 150));
+                Gfx.Text(sb, Assets.FontSmall, line, new Vector2(box.X + 8, box.Y + 2),
+                         me ? new Color(230, 110, 90) : new Color(150, 200, 240));
+            }
         }
 
-        // ── Active quest tracker (below target panel) ─────────────────────────
-        DrawQuestTracker(sb, mapY + MinimapRenderer.Size + 8 + (_target != null ? 66 : 0));
+        // ── Active quest tracker (top-right, below the clock) ─────────────────
+        DrawQuestTracker(sb, timeY + (int)timeSz.Y + 10);
 
         // ── Room name announcement ────────────────────────────────────────────
         if (_roomNameTimer > 0f && _roomName.Length > 0)
@@ -2434,6 +2440,15 @@ public class WorldScreen : Screen
             new Color(0, 0, 0, 120));
         Gfx.Text(sb, Assets.FontSmall, hint,
             new Vector2((_sw - hSz.X) / 2f, _sh - 24), Theme.ForegroundDim);
+    }
+
+    /// <summary>Who a monster is after, by name: the realm says it online; offline it can only be
+    /// the player. Null while it isn't after anyone.</summary>
+    private string? TargetOf(WorldMonster m)
+    {
+        if (m.State != MonsterAiState.Aggroed) return null;
+        if (_remote != null) return m.Sim.RemoteTargetName;
+        return m.Sim.TargetId == LocalPlayerId ? _player.Name : null;
     }
 
     private void DrawQuestTracker(SpriteBatch sb, int py)
@@ -3879,290 +3894,53 @@ public class WorldScreen : Screen
             new Color(100, 210, 120) * alpha);
     }
 
-    // UI4: Inventory overlay ──────────────────────────────────────────────────
+    // UI4: the inventory window (UI/InventoryOverlay, modelled on Myria.Wpf's) ─────────────────
 
-    private void HandleInventoryClick(MouseState ms)
-    {
-        if (ms.LeftButton != ButtonState.Released || _prevMouse.LeftButton != ButtonState.Pressed) return;
-
-        var  pos    = ms.Position;
-        const int panelW = 640;
-        int  px     = (_sw - panelW) / 2;
-        int  py     = (_sh - 496)    / 2;
-        int  titleH = (int)Assets.FontMedium.MeasureString(L("mono.world.inventory")).Y;
-
-        // Equipment slot y starts after title + 2 divider increments
-        int cySlots = py + 10 + titleH + 6 + 6;
-        // Item rows start after slots + 2nd divider + column headers
-        int cyRows  = cySlots + 72 + 8 + 8 + 18;
-
-        // ── Equipment slot clicks (unequip) ───────────────────────────────────
-        const int slotSz = 72;
-        int eqX0 = px + (panelW - 3 * (slotSz + 10) + 10) / 2;
-        var slotTypes = new[] { EquipmentType.Weapon, EquipmentType.Armor, EquipmentType.Accessory };
-        for (int s = 0; s < 3; s++)
-        {
-            if (new Rectangle(eqX0 + s * (slotSz + 10), cySlots, slotSz, slotSz).Contains(pos))
-            {
-                TryUnequip(slotTypes[s]);
-                return;
-            }
-        }
-
-        // ── Item row clicks (select / equip button) ───────────────────────────
-        const int perPage = 12, rowH = 26;
-        var  items = _player.Inventory.Items;
-        int  start = _inventoryPage * perPage;
-        int  ix    = px + 20;
-
-        for (int i = 0; i < perPage; i++)
-        {
-            int idx  = start + i;
-            if (idx >= items.Count) break;
-
-            int rowY = cyRows + i * rowH;
-            if (!new Rectangle(px + 14, rowY, panelW - 28, rowH - 2).Contains(pos)) continue;
-
-            // Check [Equip] button first (only on already-selected row)
-            if (_inventorySelected == idx
-                && items[idx] is EquipmentItem eq && eq.IsUsableBy(_player)
-                && new Rectangle(ix + 490, rowY + 2, 110, rowH - 4).Contains(pos))
-            {
-                TryEquip(idx);
-                return;
-            }
-
-            // Toggle selection (second click on same row also equips if equipment)
-            if (_inventorySelected == idx)
-            {
-                if (items[idx] is EquipmentItem eq2 && eq2.IsUsableBy(_player))
-                    TryEquip(idx);
-                else
-                    _inventorySelected = -1;
-            }
-            else
-            {
-                _inventorySelected = idx;
-            }
-            return;
-        }
-
-        _inventorySelected = -1;   // clicked outside list
-    }
-
-    private void TryEquip(int idx)
+    /// <summary>Runs what the inventory window asked for through the actions (offline the local rules,
+    /// online the realm) and words a refusal in the window's banner.</summary>
+    private void RunInventoryAction(Myria.Mono.UI.InventoryAction a)
     {
         var items = _player.Inventory.Items;
-        if (idx < 0 || idx >= items.Count) return;
-        if (items[idx] is not EquipmentItem eq) return;
-
-        string name = WorldDataService.GetItemName(eq);
-        _runner.Run(_actions.EquipAsync(new ItemRef(eq.Id, idx)), r =>
+        switch (a.Kind)
         {
-            if (!r.Success)
-            {
-                AddFloatText(r.Reason switch
+            case Myria.Mono.UI.InventoryActionKind.Equip when a.ItemIndex >= 0 && a.ItemIndex < items.Count:
+                var item = items[a.ItemIndex];
+                string name = WorldDataService.GetItemName(item);
+                _runner.Run(_actions.EquipAsync(new ItemRef(item.Id, a.ItemIndex), a.Slot), r =>
                 {
-                    "wrong_class"   => L("mono.world.wrong_class_item"),
-                    "level_too_low" => LF("mono.world.level_too_low_item", eq.RequiredLevel),
-                    "in_combat"     => L("mono.world.gear_in_combat"),
-                    "dead"          => L("mono.world.gear_dead"),
-                    _               => L("mono.world.cannot_equip"),
-                }, new Color(200, 80, 60));
-                return;
-            }
-            _inventorySelected = -1;
-            AddFloatText(LF("mono.world.equipped", name), new Color(120, 200, 120));
-        });
-    }
-
-    private void TryUnequip(string slot)
-    {
-        EquipmentItem? item = slot switch
-        {
-            EquipmentType.Weapon    => _player.WeaponSlot,
-            EquipmentType.Armor     => _player.ArmorSlot,
-            EquipmentType.Accessory => _player.AccessorySlot,
-            _                       => null
-        };
-        if (item == null) return;
-
-        string name = WorldDataService.GetItemName(item);
-        _runner.Run(_actions.UnequipAsync(slot), r =>
-        {
-            if (r.Success) AddFloatText(LF("mono.world.unequipped", name), Theme.ForegroundDim);
-            else AddFloatText(r.Reason switch
-            {
-                "in_combat" => L("mono.world.gear_in_combat"),
-                "dead"      => L("mono.world.gear_dead"),
-                _           => L("mono.world.unequip_full"),
-            }, new Color(200, 80, 60));
-        });
-    }
-
-    private void DrawInventoryOverlay(SpriteBatch sb)
-    {
-        const int panelW = 640, panelH = 496;
-        int px = (_sw - panelW) / 2;
-        int py = (_sh - panelH) / 2;
-        var hover = Mouse.GetState().Position;
-
-        // Backdrop
-        Gfx.Rect(sb, 0, 0, _sw, _sh, new Color(0, 0, 0, 140));
-        Gfx.Rect(sb, px, py, panelW, panelH, Theme.PanelBg);
-        Gfx.Border(sb, new Rectangle(px, py, panelW, panelH), Theme.Gold);
-
-        // Title
-        string title = L("mono.world.inventory");
-        var titleSz = Assets.FontMedium.MeasureString(title);
-        Gfx.Text(sb, Assets.FontMedium, title,
-            new Vector2(px + (panelW - titleSz.X) / 2f, py + 10), Theme.GoldSoft);
-        int cy = py + 10 + (int)titleSz.Y + 6;
-
-        // ── Equipment slots ───────────────────────────────────────────────────
-        Gfx.Rect(sb, px + 12, cy, panelW - 24, 1, Theme.Gold * 0.4f);
-        cy += 6;
-
-        const int slotSz = 72;
-        (string Label, EquipmentItem? Item, string SlotType)[] slots =
-        {
-            (L("mono.world.slot_weapon"),    _player.WeaponSlot,    EquipmentType.Weapon),
-            (L("mono.world.slot_armor"),     _player.ArmorSlot,     EquipmentType.Armor),
-            (L("mono.world.slot_accessory"), _player.AccessorySlot, EquipmentType.Accessory),
-        };
-
-        int eqX = px + (panelW - slots.Length * (slotSz + 10) + 10) / 2;
-        foreach (var (label, item, _) in slots)
-        {
-            bool filled    = item != null;
-            bool slotHover = new Rectangle(eqX, cy, slotSz, slotSz).Contains(hover);
-            Gfx.Rect(sb, eqX, cy, slotSz, slotSz,
-                slotHover && filled ? new Color(80, 68, 42, 160) : Theme.PanelDark);
-            Gfx.Border(sb, new Rectangle(eqX, cy, slotSz, slotSz),
-                filled ? Theme.Gold * (slotHover ? 1f : 0.8f) : Theme.Gold * 0.25f);
-
-            if (filled)
-            {
-                string dname  = WorldDataService.GetItemName(item!);
-                string dname9 = dname.Length > 9 ? dname[..9] : dname;
-                var nSz = Assets.FontSmall.MeasureString(dname9);
-                Gfx.Text(sb, Assets.FontSmall, dname9,
-                    new Vector2(eqX + (slotSz - nSz.X) / 2f, cy + 18),
-                    RarityColor(item!.Rarity));
-                // Unequip hint on hover
-                string bottomLabel = slotHover ? L("mono.world.unequip") : label;
-                var lbSz = Assets.FontSmall.MeasureString(bottomLabel);
-                Gfx.Text(sb, Assets.FontSmall, bottomLabel,
-                    new Vector2(eqX + (slotSz - lbSz.X) / 2f, cy + slotSz - 18),
-                    slotHover ? Theme.Gold : Theme.ForegroundDim);
-            }
-            else
-            {
-                var lSz = Assets.FontSmall.MeasureString(label);
-                Gfx.Text(sb, Assets.FontSmall, label,
-                    new Vector2(eqX + (slotSz - lSz.X) / 2f, cy + slotSz / 2 - 7),
-                    Theme.ForegroundDim * 0.6f);
-            }
-
-            eqX += slotSz + 10;
-        }
-
-        cy += slotSz + 8;
-        Gfx.Rect(sb, px + 12, cy, panelW - 24, 1, Theme.Gold * 0.4f);
-        cy += 8;
-
-        // ── Item list ─────────────────────────────────────────────────────────
-        const int perPage = 12, rowH = 26;
-        var items = _player.Inventory.Items;
-        int totalPages = items.Count == 0 ? 1 : (int)Math.Ceiling(items.Count / (double)perPage);
-        _inventoryPage = Math.Clamp(_inventoryPage, 0, totalPages - 1);
-
-        int start = _inventoryPage * perPage;
-        int end   = Math.Min(start + perPage, items.Count);
-        int ix    = px + 20;
-
-        if (items.Count == 0)
-        {
-            string empty = "Inventory is empty";
-            var eSz = Assets.FontNormal.MeasureString(empty);
-            Gfx.Text(sb, Assets.FontNormal, empty,
-                new Vector2(px + (panelW - eSz.X) / 2f, cy + rowH * 3),
-                Theme.ForegroundDim * 0.7f);
-        }
-        else
-        {
-            Gfx.Text(sb, Assets.FontSmall, L("mono.world.col_item"),   new Vector2(ix + 18, cy), Theme.ForegroundDim);
-            Gfx.Text(sb, Assets.FontSmall, L("mono.world.col_qty"),    new Vector2(ix + 330, cy), Theme.ForegroundDim);
-            Gfx.Text(sb, Assets.FontSmall, L("mono.world.col_type"),   new Vector2(ix + 390, cy), Theme.ForegroundDim);
-            cy += 18;
-
-            for (int idx = start; idx < end; idx++)
-            {
-                var  item     = items[idx];
-                bool isSel    = idx == _inventorySelected;
-                bool even     = (idx - start) % 2 == 0;
-
-                if (isSel)
-                    Gfx.Rect(sb, px + 14, cy, panelW - 28, rowH - 2, Theme.NavHover);
-                else if (even)
-                    Gfx.Rect(sb, px + 14, cy, panelW - 28, rowH - 2, new Color(30, 26, 38, 120));
-
-                // Rarity dot
-                Gfx.Rect(sb, ix, cy + 6, 10, 10, RarityColor(item.Rarity));
-
-                // Display name (resolved through locale)
-                string dname = WorldDataService.GetItemName(item);
-                string trunc = dname.Length > 28 ? dname[..28] : dname;
-                Gfx.Text(sb, Assets.FontSmall, trunc, new Vector2(ix + 18, cy + 4),
-                    isSel ? Theme.GoldSoft : Theme.Foreground);
-
-                if (item.StackSize > 1)
-                    Gfx.Text(sb, Assets.FontSmall, $"x{item.StackSize}",
-                        new Vector2(ix + 330, cy + 4), Theme.ForegroundDim);
-
-                string tag = item.GetType().Name.Replace("Item", "");
-                Gfx.Text(sb, Assets.FontSmall, tag,
-                    new Vector2(ix + 390, cy + 4), Theme.ForegroundDim * 0.8f);
-
-                // [Equip] button on selected equipment row
-                if (isSel && item is EquipmentItem eq)
+                    if (r.Success) AddFloatText(LF("mono.world.equipped", name), new Color(120, 200, 120));
+                    else _inventoryWindow.Notify(GearRefusal(r.Reason, (item as EquipmentItem)?.RequiredLevel ?? 0));
+                });
+                break;
+            case Myria.Mono.UI.InventoryActionKind.Unequip when a.Slot is { } slot:
+                string worn = _player.InSlot(slot) is { } w ? WorldDataService.GetItemName(w) : "";
+                _runner.Run(_actions.UnequipAsync(slot), r =>
                 {
-                    bool canEquip = eq.IsUsableBy(_player);
-                    var  btnR    = new Rectangle(ix + 490, cy + 2, 110, rowH - 4);
-                    bool btnHov  = btnR.Contains(hover) && canEquip;
-                    if (canEquip)
-                    {
-                        Gfx.Rect(sb, btnR,
-                            btnHov ? new Color(55, 95, 55, 220) : new Color(35, 65, 35, 180));
-                        Gfx.Border(sb, btnR, Theme.Gold * (btnHov ? 0.85f : 0.45f));
-                        Gfx.TextCentered(sb, Assets.FontSmall, L("mono.world.equip"), btnR,
-                            new Color(120, 225, 120));
-                    }
-                    else
-                    {
-                        // v0.3: gear has a required level too (Lib's EquipmentItem.MeetsLevel).
-                        string why = eq.FitsClass(_player) ? LF("mono.world.needs_level", eq.RequiredLevel)
-                                                           : L("mono.world.wrong_class");
-                        Gfx.Text(sb, Assets.FontSmall, why, new Vector2(ix + 492, cy + 5), new Color(180, 80, 60));
-                    }
-                }
-
-                cy += rowH;
-            }
+                    if (r.Success) AddFloatText(LF("mono.world.unequipped", worn), Theme.ForegroundDim);
+                    else _inventoryWindow.Notify(GearRefusal(r.Reason, 0));
+                });
+                break;
+            case Myria.Mono.UI.InventoryActionKind.Use when a.ItemIndex >= 0 && a.ItemIndex < items.Count:
+                var used = items[a.ItemIndex];
+                _runner.Run(_actions.UseItemAsync(new ItemRef(used.Id, a.ItemIndex)), r =>
+                {
+                    if (!r.Success) _inventoryWindow.Notify(GearRefusal(r.Reason, 0));
+                });
+                break;
         }
-
-        // ── Footer ────────────────────────────────────────────────────────────
-        int fy = py + panelH - 28;
-        Gfx.Rect(sb, px + 12, fy - 4, panelW - 24, 1, Theme.Gold * 0.3f);
-
-        string pageStr = LF("mono.world.inventory_page", _inventoryPage + 1, totalPages, items.Count, _player.Inventory.Capacity);
-        Gfx.Text(sb, Assets.FontSmall, pageStr, new Vector2(px + 16, fy + 4), Theme.ForegroundDim);
-
-        string closeHint = L("mono.world.inventory_hint");
-        var    cSz       = Assets.FontSmall.MeasureString(closeHint);
-        Gfx.Text(sb, Assets.FontSmall, closeHint,
-            new Vector2(px + panelW - cSz.X - 16, fy + 4), Theme.ForegroundDim);
     }
+
+    private string GearRefusal(string? reason, int requiredLevel) => reason switch
+    {
+        "wrong_class"    => L("mono.inventory.wrong_class"),
+        "level_too_low"  => LF("mono.inventory.level_too_low", requiredLevel),
+        "wrong_slot"     => L("mono.inventory.wrong_slot"),
+        "in_combat"      => L("mono.world.gear_in_combat"),
+        "dead"           => L("mono.world.gear_dead"),
+        "inventory_full" => L("mono.world.unequip_full"),
+        "two_handed"     => L("mono.inventory.two_handed"),
+        _                => L("mono.world.cannot_equip"),
+    };
 
     private static Color RarityColor(string rarity) => rarity switch
     {
