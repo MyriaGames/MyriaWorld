@@ -291,11 +291,14 @@ public sealed class Avatar
     public Matrix WorldAt(Vector3 position, float yaw) =>
         Matrix.CreateScale(_scale) * Matrix.CreateRotationY(yaw) * Matrix.CreateTranslation(position);
 
+    private bool _skinned;
+
     /// <summary>Skins and draws the figure (and what it holds) with <paramref name="effect"/>'s textured
-    /// vertex-colour setup. <paramref name="overlay"/> (if set) draws it once more flat in that colour.</summary>
-    public void Draw(GraphicsDevice gd, BasicEffect effect, Matrix world, Color? overlay = null)
+    /// vertex-colour setup. <paramref name="overlay"/> (if set) draws it once more flat in that colour.
+    /// <paramref name="reskin"/> false reuses the last skinned pose (far figures every other frame).</summary>
+    public void Draw(GraphicsDevice gd, BasicEffect effect, Matrix world, Color? overlay = null, bool reskin = true)
     {
-        _anim.Skin(_tint);
+        if (reskin || !_skinned) { _anim.Skin(_tint); _skinned = true; }
         var verts = _anim.Vertices;
         foreach (var part in _anim.Model.Parts)
             DrawMesh(gd, effect, world, verts, part.Indices, part.Texture);

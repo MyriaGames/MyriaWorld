@@ -235,6 +235,21 @@ public class WorldScreen : Screen
 
     // ── Camera matrices (set in Draw, used in HUD for NPC name projection) ────
     private Matrix _lastView = Matrix.Identity;
+    private readonly BoundingFrustum _frustum = new(Matrix.Identity);
+    private Vector3 _cameraPos;
+    private int _frameNo;
+    private const float NearSkinDistance = 40f;   // closer figures re-skin every frame, farther every other
+
+    /// <summary>Whether a figure standing at <paramref name="feet"/> can be seen: inside the camera's
+    /// view and nearer than the fog's end. Sets <paramref name="reskin"/> for <see cref="Avatar.Draw"/>.</summary>
+    private bool Visible(Vector3 feet, float height, out bool reskin)
+    {
+        float dist = Vector3.Distance(_cameraPos, feet);
+        reskin = dist < NearSkinDistance || (_frameNo & 1) == 0;
+        if (dist > _weather.FogEnd + height) return false;
+        var sphere = new BoundingSphere(feet + Vector3.Up * (height * 0.5f), Math.Max(1f, height * 0.75f));
+        return _frustum.Contains(sphere) != ContainmentType.Disjoint;
+    }
     private Matrix _lastProj = Matrix.Identity;
 
     // ── Input ─────────────────────────────────────────────────────────────────
@@ -2083,6 +2098,9 @@ public class WorldScreen : Screen
         _effect.Projection = proj;
         _lastView = view;
         _lastProj = proj;
+        _frustum.Matrix = view * proj;
+        _cameraPos = headPos + camOff;
+        _frameNo++;
         _weather.ApplyFog(_effect);   // distance fog from the weather; fades into SkyColor
 
         // Navmesh floor
@@ -2107,7 +2125,12 @@ public class WorldScreen : Screen
         // NPCs
         foreach (var npc in _npcs)
         {
-            if (npc.Avatar is { } npcAvatar) { npcAvatar.Draw(gd, _effect, npcAvatar.WorldAt(npc.Position, npc.Yaw)); continue; }
+            if (npc.Avatar is { } npcAvatar)
+            {
+                if (Visible(npc.Position, npcAvatar.Height, out bool reskin))
+                    npcAvatar.Draw(gd, _effect, npcAvatar.WorldAt(npc.Position, npc.Yaw), reskin: reskin);
+                continue;
+            }
             _effect.World = Matrix.CreateTranslation(npc.Position);
             foreach (var pass in _effect.CurrentTechnique.Passes)
             {
@@ -2153,9 +2176,10 @@ public class WorldScreen : Screen
 
             if (m.Avatar is { } monsterAvatar)
             {
+                if (!Visible(m.Position, monsterAvatar.Height, out bool reskin)) continue;
                 float oa0 = m.HitFlashTimer > 0f ? flashAmt * 0.6f : 0.30f;
                 monsterAvatar.Draw(gd, _effect, monsterAvatar.WorldAt(m.Position, m.Yaw),
-                                   overlayCol == Color.Transparent ? null : overlayCol * oa0);
+                                   overlayCol == Color.Transparent ? null : overlayCol * oa0, reskin || m == _target);
                 continue;
             }
 
@@ -2197,7 +2221,8 @@ public class WorldScreen : Screen
         {
             if (_otherAvatars.TryGetValue(other.Id, out var oa) && oa.Avatar is { } otherAvatar)
             {
-                otherAvatar.Draw(gd, _effect, otherAvatar.WorldAt(PositionOf(other), other.Yaw));
+                if (Visible(PositionOf(other), otherAvatar.Height, out bool reskin))
+                    otherAvatar.Draw(gd, _effect, otherAvatar.WorldAt(PositionOf(other), other.Yaw), reskin: reskin);
                 continue;
             }
             if (other.IsDead) continue;
@@ -2251,7 +2276,12 @@ public class WorldScreen : Screen
         // NPCs (static entities; a model turns toward a nearby player)
         foreach (var npc in _worldNpcs)
         {
-            if (npc.Avatar is { } npcAvatar) { npcAvatar.Draw(gd, _effect, npcAvatar.WorldAt(npc.Position, npc.Yaw)); continue; }
+            if (npc.Avatar is { } npcAvatar)
+            {
+                if (Visible(npc.Position, npcAvatar.Height, out bool reskin))
+                    npcAvatar.Draw(gd, _effect, npcAvatar.WorldAt(npc.Position, npc.Yaw), reskin: reskin);
+                continue;
+            }
             _effect.World = Matrix.CreateTranslation(npc.Position);
             foreach (var pass in _effect.CurrentTechnique.Passes)
             {
