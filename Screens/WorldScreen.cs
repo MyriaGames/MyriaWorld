@@ -242,7 +242,9 @@ public class WorldScreen : Screen
     private Point      _lastMousePos;
 
     // Floating text entries (combat numbers, status messages, loot)
-    private record struct FloatText(string Msg, Color Color, float Timer, float X, float StartY);
+    /// <summary>A rising text: a message on screen (X, StartY), or a combat number over someone in
+    /// the world (<see cref="World"/>, projected every frame so it stays over them).</summary>
+    private record struct FloatText(string Msg, Color Color, float Timer, float X, float StartY, Vector3? World = null);
     private readonly List<FloatText> _floatTexts = new();
     private const float FloatTextTime  = 2.2f;
     private const float FloatDriftPx   = 50f;   // total vertical drift over full lifetime
@@ -1613,13 +1615,13 @@ public class WorldScreen : Screen
                     AudioService.Play(Sfx.Hit, d.Crit ? 0.7f : 0.5f, d.Crit ? -0.2f : (Random.Shared.NextSingle() - 0.5f) * 0.2f);
                     _playerAvatar?.Attack();
                     ViewOf(d.Monster).Avatar?.Hit();
-                    AddFloatText(d.Crit ? LF("mono.world.crit", d.Damage) : $"-{d.Damage}",
-                                 d.Crit ? new Color(255, 200, 60) : new Color(220, 120, 80));
+                    AddWorldText(d.Crit ? LF("mono.world.crit", d.Damage) : $"-{d.Damage}",
+                                 d.Crit ? new Color(255, 200, 60) : new Color(220, 120, 80), HeadOf(ViewOf(d.Monster)));
                     break;
                 case MonsterDamagedEvent d when d.Source == DamageSource.Skill:
                     AudioService.Play(Sfx.Hit, 0.55f, -0.1f);
                     ViewOf(d.Monster).Avatar?.Hit();
-                    AddFloatText($"-{d.Damage}", new Color(220, 80, 80));
+                    AddWorldText($"-{d.Damage}", new Color(220, 80, 80), HeadOf(ViewOf(d.Monster)));
                     break;
                 case MonsterDamagedEvent d when d.Source == DamageSource.AreaSkill:
                     ViewOf(d.Monster).HitFlashTimer = 0.22f;
@@ -1633,20 +1635,20 @@ public class WorldScreen : Screen
                     break;
                 case DodgedEvent dodged:
                     ViewOf(dodged.Monster).Avatar?.Attack();
-                    AddFloatText(L("mono.world.dodge"), new Color(170, 200, 230));
+                    AddWorldText(L("mono.world.dodge"), new Color(170, 200, 230), PlayerHead);
                     if (dodged.Monster.IsRanged) Shoot(dodged.Monster);
                     break;
                 case EffectAppliedEvent fx:
                     ShowEffect(fx);
                     break;
                 case ManaRestoredEvent mana:
-                    AddFloatText(LF("mono.world.mana_mp", mana.Amount), new Color(60, 120, 210));
+                    AddWorldText(LF("mono.world.mana_mp", mana.Amount), new Color(60, 120, 210), PlayerHead);
                     break;
                 case AreaHitEvent a:
                     AddFloatText(LF("mono.world.aoe_hit", a.TotalDamage, a.Hits), new Color(220, 160, 60));
                     break;
                 case HealedEvent h:
-                    AddFloatText(LF("mono.world.heal_hp", h.Amount), new Color(80, 200, 80));
+                    AddWorldText(LF("mono.world.heal_hp", h.Amount), new Color(80, 200, 80), PlayerHead);
                     break;
                 case SkillCastEvent:
                     _playerAvatar?.Cast();
@@ -1680,7 +1682,7 @@ public class WorldScreen : Screen
                     AudioService.Play(Sfx.PlayerHurt, 0.45f);
                     ViewOf(hit.Monster).Avatar?.Attack();
                     _playerAvatar?.Hit();
-                    AddFloatText(LF("mono.world.dmg_hp", hit.Damage), new Color(200, 80, 60));
+                    AddWorldText(LF("mono.world.dmg_hp", hit.Damage), new Color(200, 80, 60), PlayerHead);
                     if (hit.Monster.IsRanged) Shoot(hit.Monster);
                     break;
                 case PlayerDiedEvent:
@@ -2384,7 +2386,7 @@ public class WorldScreen : Screen
     private void DrawHud(SpriteBatch sb)
     {
         // ── Character info (top-left) ────────────────────────────────────────────
-        string info = LF("mono.world.hud_info", _player.Name, _player.Level, _player.Class, _player.Money.Balance.BronzeTotal);
+        string info = LF("mono.world.hud_info", _player.Name, _player.Level, _player.Class);
         Gfx.Rect(sb, 0, 0, (int)Assets.FontNormal.MeasureString(info).X + 28, 40,
             new Color(0, 0, 0, 140));
         Gfx.Text(sb, Assets.FontNormal, info, new Vector2(14, 10), Theme.GoldSoft);
@@ -2402,7 +2404,7 @@ public class WorldScreen : Screen
 
         // Money display
         int belowBars = barTop + 3 * barStep + 2;
-        string moneyStr = _player.Money.Balance.ToString("C", null);
+        string moneyStr = _player.Money.Balance.ToString();
         var mSz = Assets.FontSmall.MeasureString(moneyStr);
         Gfx.Rect(sb, 14, belowBars, (int)mSz.X + 12, (int)mSz.Y + 2, new Color(0, 0, 0, 110));
         Gfx.Text(sb, Assets.FontSmall, moneyStr, new Vector2(20, belowBars + 1), new Color(200, 185, 115));
@@ -2525,9 +2527,19 @@ public class WorldScreen : Screen
             float dy      = elapsed / FloatTextTime * FloatDriftPx;
             float alpha   = MathHelper.Clamp(ft.Timer / (FloatTextTime * 0.4f), 0f, 1f);
             var   sz      = Assets.FontNormal.MeasureString(ft.Msg);
-            Gfx.Text(sb, Assets.FontNormal, ft.Msg,
-                new Vector2(ft.X - sz.X / 2f, ft.StartY - dy),
-                ft.Color * alpha);
+            Vector2 at;
+            if (ft.World is { } world)
+            {
+                // Over its spot in the world, rising in world units; hidden while behind the camera.
+                var right = Vector3.Normalize(new Vector3(_lastView.M11, _lastView.M21, _lastView.M31));
+                var p = ScreenManager.Instance.GraphicsDevice.Viewport.Project(
+                    world + right * ft.X + Vector3.Up * (elapsed / FloatTextTime * 1.2f), _lastProj, _lastView, Matrix.Identity);
+                if (p.Z is < 0f or > 1f) continue;
+                at = new Vector2(p.X - sz.X / 2f, p.Y - sz.Y);
+                Gfx.Text(sb, Assets.FontNormal, ft.Msg, at + Vector2.One, Color.Black * (0.7f * alpha));
+            }
+            else at = new Vector2(ft.X - sz.X / 2f, ft.StartY - dy);
+            Gfx.Text(sb, Assets.FontNormal, ft.Msg, at, ft.Color * alpha);
         }
 
         // ── Level-up banner (above room name) ────────────────────────────────
@@ -3481,7 +3493,7 @@ public class WorldScreen : Screen
 
         DrawSubPanelFrame(sb, px, py, W, H,
             LF("mono.world.title_equipment", _npcDialog.DisplayName),
-            _player.Money.Balance.ToString("C", null));
+            _player.Money.Balance.ToString());
 
         var items = _npcDialog.Data.ItemRefs;
         DrawSubPanelList(sb, px, py, items, _shopScroll, _shopItemIdx,
@@ -3506,7 +3518,7 @@ public class WorldScreen : Screen
             dy = py + 210;
             Gfx.Text(sb, Assets.FontSmall, LF("mono.world.price", sel.BuyPrice), new Vector2(dx, dy), Theme.Foreground); dy += 20;
             bool canAfford = _player.Money.CanAfford(sel.BuyPrice);
-            Gfx.Text(sb, Assets.FontSmall, canAfford ? LF("mono.world.balance", _player.Money.Balance.ToString("C", null)) : L("mono.world.not_enough_money"),
+            Gfx.Text(sb, Assets.FontSmall, canAfford ? LF("mono.world.balance", _player.Money.Balance.ToString()) : L("mono.world.not_enough_money"),
                 new Vector2(dx, dy), canAfford ? Theme.ForegroundDim : new Color(200, 80, 60));
 
             if (_npcDialogFeedbackTimer > 0f)
@@ -3539,7 +3551,7 @@ public class WorldScreen : Screen
 
         DrawSubPanelFrame(sb, px, py, W, H,
             LF("mono.world.title_sell", _npcDialog.DisplayName),
-            _player.Money.Balance.ToString("C", null));
+            _player.Money.Balance.ToString());
 
         var items = _player.Inventory.Items;
         DrawSubPanelList(sb, px, py, (IReadOnlyList<Item>)items, _sellScroll, _sellItemIdx,
@@ -4145,10 +4157,23 @@ public class WorldScreen : Screen
         // press): restart that one instead of stacking copies.
         int same = _floatTexts.FindIndex(f => f.Msg == msg && f.Timer > FloatTextTime * 0.5f);
         if (same >= 0) { _floatTexts[same] = _floatTexts[same] with { Timer = FloatTextTime }; return; }
-        // Stagger new entries slightly so they don't all overlap at the same Y
-        float fy = y < 0f ? _sh * 0.38f + _floatTexts.Count * 20f : y;
+        // Messages stack downward from above the character (below the target frame), so they
+        // never cover the character or the fight.
+        int onScreen = _floatTexts.Count(f => f.World is null);
+        float fy = y < 0f ? Math.Max(170f, _sh * 0.2f) + onScreen * Assets.FontNormal.LineSpacing : y;
         _floatTexts.Add(new FloatText(msg, color, FloatTextTime, fx, fy));
     }
+
+    /// <summary>A combat number rising over a spot in the world (a monster's or the player's head),
+    /// nudged sideways a little so quick hits don't sit on top of each other.</summary>
+    private void AddWorldText(string msg, Color color, Vector3 world)
+    {
+        float nudge = (Random.Shared.NextSingle() - 0.5f) * 0.8f;
+        _floatTexts.Add(new FloatText(msg, color, FloatTextTime, nudge, 0f, world));
+    }
+
+    private Vector3 HeadOf(WorldMonster m) => m.Position + Vector3.Up * ((m.Avatar?.Height ?? 1.8f) + 0.3f);
+    private Vector3 PlayerHead => _pos + Vector3.Up * ((_playerAvatar?.Height ?? 1.85f) + 0.3f);
 
     private void ShowInfo(string msg, Color color)
     {

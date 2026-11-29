@@ -96,7 +96,7 @@
   "mono.world.effect_target": "Target: {0}",
   "mono.world.cant_act_stunned": "You are stunned!",
   "mono.world.cant_cast_silenced": "You are silenced!",
-  "mono.world.hud_info": "{0}   Lv. {1}  {2}   {3} Gold",
+  "mono.world.hud_info": "{0}   Lv. {1}  {2}",
   "mono.world.hostile_hud": "! HOSTILE  {0} alive  {1} respawning",
   "mono.world.level_up_now": "Level Up!  Now Level {0}",
   "mono.world.respawn_timer": "Respawn: {0}s",
