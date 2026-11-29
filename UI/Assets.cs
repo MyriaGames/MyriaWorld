@@ -50,6 +50,7 @@ public static class Assets
         c == '\n'                       ||   // newline
         (c >= 0x0020 && c <= 0x007E)   ||   // ASCII printable
         (c >= 0x00A0 && c <= 0x00FF)   ||   // Latin-1 Supplement
+        (c >= 0x0100 && c <= 0x017F)   ||   // Latin Extended-A (names like "Pan długa ryba")
         (c >= 0x2000 && c <= 0x206F);        // General Punctuation
 
     private static Texture2D CreateCircle(GraphicsDevice gd, int radius)

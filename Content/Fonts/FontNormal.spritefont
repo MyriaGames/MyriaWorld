@@ -15,6 +15,10 @@
         <Start>&#160;</Start>
         <End>&#255;</End>
       </CharacterRegion>
+      <CharacterRegion>
+        <Start>&#256;</Start>
+        <End>&#383;</End>
+      </CharacterRegion>
       <!-- General Punctuation: en dash, em dash, ellipsis, smart quotes, bullet, etc. -->
       <CharacterRegion>
         <Start>&#8192;</Start>

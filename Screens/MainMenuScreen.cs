@@ -8,6 +8,7 @@ namespace Myria.Mono.Screens;
 public class MainMenuScreen : Screen
 {
     private List<UiButton> _buttons = new();
+    private UiButton _creditsBtn = null!;
     private UiButton _singleCharacterBtn = null!, _loginBtn = null!, _registerBtn = null!,
                       _settingsBtn = null!, _quitBtn = null!;
 
@@ -49,7 +50,7 @@ public class MainMenuScreen : Screen
 
         // Buttons start below the divider
         int btnY = _dividerY + 24;
-        int btnH = 54;
+        int btnH = 50;
 
         _singleCharacterBtn = new UiButton(new Rectangle(px, btnY, pw, btnH), "", Assets.FontNormal, OnSingleCharacter);
         _buttons.Add(_singleCharacterBtn);
@@ -73,6 +74,10 @@ public class MainMenuScreen : Screen
         _settingsBtn = new UiButton(new Rectangle(px, btnY, pw, btnH), "", Assets.FontNormal, OnSettings);
         _buttons.Add(_settingsBtn);
         btnY += btnH + 10;
+        _creditsBtn = new UiButton(new Rectangle(px, btnY, pw, btnH), "", Assets.FontNormal,
+                                   () => ScreenManager.Instance.Navigate(new CreditsScreen()));
+        _buttons.Add(_creditsBtn);
+        btnY += btnH + 10;
         _quitBtn = new UiButton(new Rectangle(px, btnY, pw, btnH), "", Assets.FontNormal, OnQuit);
         _buttons.Add(_quitBtn);
 
@@ -91,6 +96,7 @@ public class MainMenuScreen : Screen
         _loginBtn.Text           = WorldDataService.Localize(loggedIn ? "mono.mainmenu.select_realm" : "mono.mainmenu.login");
         _registerBtn.Text        = WorldDataService.Localize(loggedIn ? "mono.mainmenu.logout" : "mono.mainmenu.register");
         _settingsBtn.Text        = WorldDataService.Localize("mono.mainmenu.settings");
+        _creditsBtn.Text         = WorldDataService.Localize("mono.mainmenu.credits");
         _quitBtn.Text            = WorldDataService.Localize("mono.mainmenu.quit");
     }
 

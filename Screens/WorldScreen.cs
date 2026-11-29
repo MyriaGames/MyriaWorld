@@ -1752,9 +1752,7 @@ public class WorldScreen : Screen
 
         if (announce && _roomName.Length > 0)
         {
-            _roomNameTimer = RoomNameTime;
-            if (_currentRoom?.HasMonsters == true)
-                AddFloatText(L("mono.world.hostile_area"), new Color(200, 120, 50));
+            _roomNameTimer = RoomNameTime;   // the banner says "hostile area" under the name itself
         }
 
         // Waypoint discovery is the simulation's (WaypointDiscoveredEvent), the realm's online.
@@ -2391,26 +2389,23 @@ public class WorldScreen : Screen
             new Color(0, 0, 0, 140));
         Gfx.Text(sb, Assets.FontNormal, info, new Vector2(14, 10), Theme.GoldSoft);
 
-        DrawBar(sb, 14, 48, 180, 10, _player.CurrentHealth, _player.MaxHealth,
+        // HP / MP / XP: bars tall enough for their value written inside
+        const int barW = 220, barH = 20, barStep = 24, barTop = 46;
+        DrawBar(sb, 14, barTop, barW, barH, _player.CurrentHealth, _player.MaxHealth,
             new Color(80, 180, 80), "HP");
-        DrawBar(sb, 14, 64, 180, 10, _player.CurrentMana, _player.MaxMana,
+        DrawBar(sb, 14, barTop + barStep, barW, barH, _player.CurrentMana, _player.MaxMana,
             new Color(60, 120, 210), "MP");
-        DrawBar(sb, 14, 80, 180, 10, (int)_player.Experience, (int)_player.ExpForNextLvl,
-            new Color(180, 140, 30), "XP");
-
-        // UI2: XP bar
-        long xpCur  = _player.Experience;
-        long xpNext = Math.Max(1, _player.ExpForNextLvl);
-        DrawBar(sb, 14, 80, 180, 8,
-            (int)Math.Min(xpCur, int.MaxValue),
-            (int)Math.Min(xpNext, int.MaxValue),
+        DrawBar(sb, 14, barTop + 2 * barStep, barW, barH,
+            (int)Math.Min(_player.Experience, int.MaxValue),
+            (int)Math.Min(Math.Max(1, _player.ExpForNextLvl), int.MaxValue),
             new Color(170, 130, 40), "XP");
 
         // Money display
+        int belowBars = barTop + 3 * barStep + 2;
         string moneyStr = _player.Money.Balance.ToString("C", null);
         var mSz = Assets.FontSmall.MeasureString(moneyStr);
-        Gfx.Rect(sb, 14, 96, (int)mSz.X + 12, 16, new Color(0, 0, 0, 110));
-        Gfx.Text(sb, Assets.FontSmall, moneyStr, new Vector2(18, 97), new Color(200, 185, 115));
+        Gfx.Rect(sb, 14, belowBars, (int)mSz.X + 12, (int)mSz.Y + 2, new Color(0, 0, 0, 110));
+        Gfx.Text(sb, Assets.FontSmall, moneyStr, new Vector2(20, belowBars + 1), new Color(200, 185, 115));
 
         if (_currentRoom?.HasMonsters == true)
         {
@@ -2418,8 +2413,9 @@ public class WorldScreen : Screen
             int respawning = _monsters.Count(m => m.IsRespawning);
             string danger  = LF("mono.world.hostile_hud", alive, respawning);
             var dSz = Assets.FontSmall.MeasureString(danger);
-            Gfx.Rect(sb, 14, 116, (int)dSz.X + 16, 18, new Color(100, 30, 30, 180));
-            Gfx.Text(sb, Assets.FontSmall, danger, new Vector2(22, 118), new Color(220, 100, 80));
+            int dy = belowBars + (int)mSz.Y + 8;
+            Gfx.Rect(sb, 14, dy, (int)dSz.X + 16, (int)dSz.Y + 2, new Color(100, 30, 30, 180));
+            Gfx.Text(sb, Assets.FontSmall, danger, new Vector2(22, dy + 1), new Color(220, 100, 80));
         }
 
         // GM2: Level-up overlay
@@ -2458,7 +2454,9 @@ public class WorldScreen : Screen
             // The painted portrait (shared with Wpf) on the left, if this monster has one.
             var portrait = GameArt.MonsterPortrait(_target.Data.Id);
             const int panelH = 58, portraitSz = panelH - 8;
-            int panelW = portrait != null ? 260 + portraitSz + 6 : 260;
+            string targetName = Assets.SafeString(WorldDataService.Localize(_target.Data.Name));
+            int nameW = (int)Assets.FontNormal.MeasureString(targetName).X + 20;
+            int panelW = Math.Max(260, nameW) + (portrait != null ? portraitSz + 6 : 0);
             int px = (_sw - panelW) / 2, py = 14;
             int tx = portrait != null ? px + portraitSz + 10 : px;   // where name and bar start
             int textW = panelW - (tx - px);
@@ -2471,11 +2469,11 @@ public class WorldScreen : Screen
                 sb.Draw(portrait, pr, _target.IsAlive ? Color.White : Color.Gray * 0.6f);
                 Gfx.Border(sb, pr, Theme.Gold * 0.5f);
             }
-            Gfx.Text(sb, Assets.FontNormal, _target.Data.Name, new Vector2(tx + 10, py + 8),
+            Gfx.Text(sb, Assets.FontNormal, targetName, new Vector2(tx + 10, py + 6),
                 _target.IsAlive ? Theme.Foreground : Theme.ForegroundDim);
             if (_target.IsAlive)
             {
-                DrawBar(sb, tx + 10, py + 36, textW - 20, 10,
+                DrawBar(sb, tx + 10, py + 34, textW - 20, 18,
                     _target.Data.CurrentHealth, _target.Data.MaxHealth,
                     new Color(180, 60, 60), "HP");
             }
@@ -2508,11 +2506,16 @@ public class WorldScreen : Screen
         {
             float alpha = MathHelper.Clamp(_roomNameTimer, 0f, 1f);
             var   sz    = Assets.FontMedium.MeasureString(_roomName);
+            string? sub = _currentRoom?.HasMonsters == true ? L("mono.world.hostile_area") : null;
+            var   subSz = sub is null ? Vector2.Zero : Assets.FontNormal.MeasureString(sub);
             int   ry    = _sh / 3;
-            Gfx.Rect(sb, (int)((_sw - sz.X) / 2f) - 24, ry - 8,
-                (int)sz.X + 48, (int)sz.Y + 16, new Color(0, 0, 0, (int)(130 * alpha)));
+            float w     = Math.Max(sz.X, subSz.X);
+            Gfx.Rect(sb, (int)((_sw - w) / 2f) - 24, ry - 8,
+                (int)w + 48, (int)(sz.Y + subSz.Y) + 16, new Color(0, 0, 0, (int)(130 * alpha)));
             Gfx.Text(sb, Assets.FontMedium, _roomName,
                 new Vector2((_sw - sz.X) / 2f, ry), Theme.GoldSoft * alpha);
+            if (sub != null)
+                Gfx.Text(sb, Assets.FontNormal, sub, new Vector2((_sw - subSz.X) / 2f, ry + sz.Y), new Color(220, 130, 60) * alpha);
         }
 
         // UI3: Floating combat / status text
@@ -2625,7 +2628,8 @@ public class WorldScreen : Screen
         if (ready && q.RequiredKills.Count > 0)
             lines.Add((L("mono.world.tracker_return_ready"), true));
 
-        int panelH = 20 + lines.Count * 16 + 8;
+        int lh = Assets.FontSmall.LineSpacing;   // the font's own line height, so lines never touch
+        int panelH = 6 + lh + lines.Count * lh + 6;
         Gfx.Rect(sb, px, py, panelW, panelH, Theme.PanelBg);
         Gfx.Border(sb, new Rectangle(px, py, panelW, panelH),
             ready ? new Color(120, 220, 80) * 0.8f : Theme.Gold * 0.45f);
@@ -2633,14 +2637,14 @@ public class WorldScreen : Screen
         // Title
         string title = WorldDataService.Localize(q.Name);
         if (title.Length > 25) title = title[..25] + "..";
-        Gfx.Text(sb, Assets.FontSmall, title, new Vector2(px + 8, py + 4),
+        Gfx.Text(sb, Assets.FontSmall, title, new Vector2(px + 8, py + 6),
             ready ? new Color(120, 220, 80) : Theme.GoldSoft);
 
         for (int i = 0; i < lines.Count; i++)
         {
             Color col = lines[i].done ? new Color(120, 220, 80) : Theme.ForegroundDim;
             Gfx.Text(sb, Assets.FontSmall, lines[i].text,
-                new Vector2(px + 8, py + 20 + i * 16), col);
+                new Vector2(px + 8, py + 6 + lh + i * lh), col);
         }
     }
 
@@ -2767,8 +2771,17 @@ public class WorldScreen : Screen
         if (max > 0)
             Gfx.Rect(sb, x, y, (int)(w * Math.Clamp((float)current / max, 0f, 1f)), h, fill);
         Gfx.Border(sb, new Rectangle(x, y, w, h), Theme.Gold * 0.5f);
-        Gfx.Text(sb, Assets.FontSmall, $"{label} {current}/{max}",
-            new Vector2(x + w + 6, y - 1), Theme.ForegroundDim);
+        string text = $"{label} {current}/{max}";
+        var size = Assets.FontSmall.MeasureString(text);
+        if (h >= 16)
+        {
+            // Inside the bar, centred, with a shadow so it reads on every fill colour.
+            var at = new Vector2(x + (w - size.X) / 2f, y + (h - size.Y) / 2f);
+            Gfx.Text(sb, Assets.FontSmall, text, at + Vector2.One, Color.Black * 0.8f);
+            Gfx.Text(sb, Assets.FontSmall, text, at, Color.White);
+        }
+        else
+            Gfx.Text(sb, Assets.FontSmall, text, new Vector2(x + w + 6, y + (h - size.Y) / 2f), Theme.ForegroundDim);
     }
 
     // NPC labels + dialog ─────────────────────────────────────────────────────
