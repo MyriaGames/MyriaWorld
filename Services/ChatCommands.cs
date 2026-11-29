@@ -15,6 +15,7 @@ public enum ChatCommandKind
     MakeLeader,  // Target
     Trade,       // Target (MP5)
     LootMaster,  // Target, or null: everyone rolls their own loot again
+    Shop,        // open the own shop here, or show it (MP6)
     Help,
     Unknown,     // Text: the command as typed
     Incomplete,  // Text: the command, missing its name or message
@@ -28,7 +29,7 @@ public sealed record ChatCommand(ChatCommandKind Kind, string? Channel = null, s
 /// channel or manage the party:
 /// <c>/p</c> party, <c>/g</c> global, <c>/s</c> say, <c>/w name text</c> whisper, <c>/r text</c> reply,
 /// <c>/invite name</c>, <c>/accept</c>, <c>/decline</c>, <c>/leave</c>, <c>/kick name</c>,
-/// <c>/leader name</c>, <c>/lootmaster [name]</c>, <c>/trade name</c>, <c>/help</c>. Long forms (<c>/party</c>, <c>/global</c>, <c>/say</c>,
+/// <c>/leader name</c>, <c>/lootmaster [name]</c>, <c>/trade name</c>, <c>/shop</c>, <c>/help</c>. Long forms (<c>/party</c>, <c>/global</c>, <c>/say</c>,
 /// <c>/whisper</c>, <c>/tell</c>, <c>/reply</c>) work too. Character names have no spaces.
 /// </summary>
 public static class ChatCommands
@@ -66,6 +67,7 @@ public static class ChatCommands
             case "accept":  return new(ChatCommandKind.Accept);
             case "decline": return new(ChatCommandKind.Decline);
             case "leave":   return new(ChatCommandKind.LeaveParty);
+            case "shop":        return new(ChatCommandKind.Shop);
             case "help" or "?": return new(ChatCommandKind.Help);
             default:        return new(ChatCommandKind.Unknown, Text: "/" + cmd);
         }

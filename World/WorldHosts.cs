@@ -115,6 +115,8 @@ public sealed class RemoteWorldHost : IWorldHost
         _subscriptions.Add(_hub.On<string>(WorldHubNames.PartyInvite, from => _inbox.Enqueue(() => PendingInvite = from)));
         _subscriptions.Add(_hub.On<string>(WorldHubNames.TradeInvite, from => _inbox.Enqueue(() => PendingTrade = from)));
         _subscriptions.Add(_hub.On<TradeState?>(WorldHubNames.Trade, state => _inbox.Enqueue(() => Trade = state)));
+        _subscriptions.Add(_hub.On<ShopState?>(WorldHubNames.MyShop, state => _inbox.Enqueue(() => MyShop = state)));
+        _subscriptions.Add(_hub.On<ShopView?>(WorldHubNames.ShopView, view => _inbox.Enqueue(() => ShopView = view)));
         _hub.Closed += OnClosed;
     }
 
@@ -226,6 +228,34 @@ public sealed class RemoteWorldHost : IWorldHost
     public void SetTradeGold(long bronze) => Send(WorldHubNames.SetTradeGold, bronze);
     public void ReadyTrade() => Send(WorldHubNames.ReadyTrade);
     public void CancelTrade() => Send(WorldHubNames.CancelTrade);
+
+    // ── Player shops (MP6) ────────────────────────────────────────────────────
+
+    /// <summary>The own shop as the realm last sent it, or null: none.</summary>
+    public ShopState? MyShop { get; private set; }
+
+    /// <summary>The shop being browsed, or null.</summary>
+    public ShopView? ShopView { get; private set; }
+
+    /// <summary>Shop stalls in sight as of the last snapshot.</summary>
+    public IReadOnlyList<ShopSpotState> ShopSpots => _replica.Shops;
+
+    public void OpenShop() => Send(WorldHubNames.OpenShop);
+    public void CloseShop() => Send(WorldHubNames.CloseShop);
+    public void DepositShopItem(ItemRef item, int quantity) => SendMany(WorldHubNames.DepositShopItem, item, quantity);
+    public void WithdrawShopItem(int index, string itemId, int quantity) => SendMany(WorldHubNames.WithdrawShopItem, index, itemId, quantity);
+    /// <summary>Lists a stock line at <paramref name="price"/> bronze a unit; 0 takes it off sale.</summary>
+    public void SetShopPrice(int index, string itemId, long price) => SendMany(WorldHubNames.SetShopPrice, index, itemId, price);
+    public void BrowseShop(string owner) => Send(WorldHubNames.BrowseShop, owner);
+    public void BuyFromShop(string owner, int index, string itemId, int quantity)
+        => SendMany(WorldHubNames.BuyFromShop, owner, index, itemId, quantity);
+
+    /// <summary>Closes the browsed shop's window at once; the realm stops sending it.</summary>
+    public void StopBrowsingShop()
+    {
+        ShopView = null;
+        Send(WorldHubNames.StopBrowsingShop);
+    }
 
     private void SendMany(string method, params object?[] args)
     {

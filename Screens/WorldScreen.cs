@@ -65,6 +65,9 @@ public class WorldScreen : Screen
     private Rectangle _inviteAccept, _inviteDecline;
     private Rectangle _tradeAccept, _tradeDecline;
     private readonly Myria.Mono.UI.TradeOverlay _tradeWindow = new();
+    private readonly Myria.Mono.UI.ShopOverlay _shopWindow = new();
+    /// <summary>The own shop's window is wanted (MP6); it shows once the realm sent the shop.</summary>
+    private bool _ownShopOpen;
     /// <summary>The movement the player holds this frame; online it's sent once at the end of the
     /// frame, so it drops to zero whenever a menu takes the input.</summary>
     private System.Numerics.Vector2 _moveIntent;
@@ -463,6 +466,10 @@ public class WorldScreen : Screen
             if (HandleChatKeys(kb)) kb = default;   // typing: the game sees no keys
             // The trade window blocks gameplay input while open (the world goes on).
             if (_remote.Trade is { } trade) { HandleTradeWindow(trade, ms, kb); _prevMouse = ms; _prevKb = kb; return; }
+            // Shop windows too (MP6).
+            if (_remote.ShopView is { } view) { HandleBrowseWindow(view, ms, kb); _prevMouse = ms; _prevKb = kb; return; }
+            if (_ownShopOpen && _remote.MyShop is { } own) { HandleOwnShopWindow(own, ms, kb); _prevMouse = ms; _prevKb = kb; return; }
+            if (_ownShopOpen && _remote.MyShop is null && !_shopRequested) _ownShopOpen = false;   // closed
         }
 
         // Quest talking screen — advance/cancel its own way, block everything else while a line
@@ -549,6 +556,13 @@ public class WorldScreen : Screen
             if (IsNearLoot())
             {
                 TryPickupNearbyLoot();
+                _prevMouse = ms; _prevKb = kb; return;
+            }
+
+            if (NearbyShop() is { } stall)
+            {
+                if (!stall.Open || IsMe(stall.Owner)) { _ownShopOpen = true; _shopWindow.Reset(); }
+                else { _remote!.BrowseShop(stall.Owner); _shopWindow.Reset(); }
                 _prevMouse = ms; _prevKb = kb; return;
             }
 
@@ -831,7 +845,7 @@ public class WorldScreen : Screen
 
     private bool AnyPanelOpen => _npcDialog != null || _showInventory || _showPause || _dialogueOverlay.IsOpen
                               || _worldMap.IsOpen || _fastTravel.IsOpen || _questLogOverlay.IsOpen
-                              || _remote?.Trade != null;
+                              || _remote?.Trade != null || _remote?.ShopView != null || (_ownShopOpen && _remote?.MyShop != null);
 
     /// <summary>Enter opens the chat box and sends; Escape closes it. True while the game must not
     /// see the keyboard (typing, or the Enter/Escape that just closed the box is still held).</summary>
@@ -880,6 +894,12 @@ public class WorldScreen : Screen
             case ChatCommandKind.MakeLeader: _remote.MakePartyLeader(cmd.Target!); break;
             case ChatCommandKind.Trade:      _remote.ProposeTrade(cmd.Target!); break;
             case ChatCommandKind.LootMaster: _remote.SetLootMaster(cmd.Target); break;
+            case ChatCommandKind.Shop:
+                // MP6: opens a stall here if there's none yet; the window shows once the realm answers.
+                if (_remote.MyShop is null) { _remote.OpenShop(); _shopRequested = true; }
+                _ownShopOpen = true;
+                _shopWindow.Reset();
+                break;
             case ChatCommandKind.Help:
                 foreach (var help in L("mono.chat.help").Split('|')) _chat.Add(help, ChatSystemColor);
                 break;
@@ -900,8 +920,11 @@ public class WorldScreen : Screen
                 // A trade refusal's argument is a TradeRules reason: worded here too.
                 if (line.Code is ChatCodes.TradeFailed or ChatCodes.TradeRefused && args.Length > 0)
                     args[0] = L($"mono.trade.reason.{args[0]}");
+                ShopChatArgs(line.Code, args);
+                if (line.Code is ChatCodes.ShopRefused or ChatCodes.ShopOpened) _shopRequested = false;
+                if (line.Code == ChatCodes.ShopRefused && _remote?.MyShop is null) _ownShopOpen = false;
                 _chat.Add(LF($"mono.chat.{line.Code}", args), ChatSystemColor);
-                if (line.Code == ChatCodes.TradeDone) AudioService.Play(Sfx.PickUp, 0.6f);
+                if (line.Code is ChatCodes.TradeDone or ChatCodes.ShopBought or ChatCodes.ShopSold) AudioService.Play(Sfx.PickUp, 0.6f);
                 break;
             case ChatChannels.Party:
                 _chat.Add(LF("mono.chat.line_party", from, line.Text), new Color(120, 180, 255));
@@ -1036,6 +1059,151 @@ public class WorldScreen : Screen
             case Myria.Mono.UI.TradeActionKind.ClearGold: remote.SetTradeGold(0); break;
             case Myria.Mono.UI.TradeActionKind.Ready:     remote.ReadyTrade(); break;
             case Myria.Mono.UI.TradeActionKind.Cancel:    remote.CancelTrade(); break;
+        }
+    }
+
+    // ── Player shops (MP6, online only) ───────────────────────────────────────
+
+    /// <summary>/shop asked the realm to open a stall and no answer came yet.</summary>
+    private bool _shopRequested;
+
+    private bool IsMe(string name) => string.Equals(name, _player.Name, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The shop stall within reach, if any (the nearest).</summary>
+    private ShopSpotState? NearbyShop()
+    {
+        if (_remote == null) return null;
+        var me = new System.Numerics.Vector2(_pos.X, _pos.Z);
+        return _remote.ShopSpots
+            .Select(s => (Spot: s, Dist: System.Numerics.Vector2.Distance(me, new(s.X, s.Z))))
+            .Where(x => x.Dist <= Myria.Mono.Lib.Trading.ShopRules.BrowseRange)
+            .OrderBy(x => x.Dist).Select(x => x.Spot).FirstOrDefault();
+    }
+
+    /// <summary>Words a shop notice's arguments: reasons, item names and prices.</summary>
+    private static void ShopChatArgs(string? code, object[] args)
+    {
+        static string Coins(object o) => long.TryParse(o.ToString(), out long b) ? new Money(b).ToString() : o.ToString() ?? "";
+        switch (code)
+        {
+            case ChatCodes.ShopRefused when args.Length > 0:
+                args[0] = L($"mono.shop.reason.{args[0]}");
+                break;
+            case ChatCodes.ShopSold when args.Length >= 5:
+                args[1] = WorldDataService.GetItemName(args[1].ToString() ?? "");
+                args[3] = Coins(args[3]);
+                args[4] = Coins(args[4]);
+                break;
+            case ChatCodes.ShopBought when args.Length >= 3:
+                args[0] = WorldDataService.GetItemName(args[0].ToString() ?? "");
+                args[2] = Coins(args[2]);
+                break;
+        }
+    }
+
+    /// <summary>The own shop's window: stock it from the bags, price lines, take them back, close
+    /// the shop. Escape (or Done) only closes the window; the shop stays.</summary>
+    private void HandleOwnShopWindow(ShopState shop, MouseState ms, KeyboardState kb)
+    {
+        var remote = _remote!;
+        var bags = _player.Inventory.Items;
+        if (kb.IsKeyDown(Keys.Escape) && !_prevKb.IsKeyDown(Keys.Escape)) { _ownShopOpen = false; return; }
+        int wheel = ms.ScrollWheelValue - _prevMouse.ScrollWheelValue;
+        if (wheel != 0) _shopWindow.Scroll(Math.Sign(wheel), ms.Position, _sw, _sh, bags.Count, shop.Stock.Count);
+
+        bool left  = ms.LeftButton  == ButtonState.Released && _prevMouse.LeftButton  == ButtonState.Pressed;
+        bool right = ms.RightButton == ButtonState.Released && _prevMouse.RightButton == ButtonState.Pressed;
+        if (!left && !right) return;
+        var action = _shopWindow.Click(ms.Position, right);
+        var line = shop.Stock.FirstOrDefault(l => l.Index == action.Index);
+        switch (action.Kind)
+        {
+            case Myria.Mono.UI.ShopActionKind.Deposit or Myria.Mono.UI.ShopActionKind.DepositAll when action.Index < bags.Count:
+                var item = bags[action.Index];
+                int qty = action.Kind == Myria.Mono.UI.ShopActionKind.DepositAll ? Math.Max(1, item.StackSize) : 1;
+                remote.DepositShopItem(new ItemRef(item.Id, action.Index), qty);
+                break;
+            case Myria.Mono.UI.ShopActionKind.Select: _shopWindow.Select(action.Index); break;
+            case Myria.Mono.UI.ShopActionKind.AddPrice when line != null:
+                remote.SetShopPrice(line.Index, line.ItemId,
+                    Math.Min(Myria.Mono.Lib.Trading.ShopRules.MaxUnitPrice, (line.Price ?? 0) + action.Amount));
+                break;
+            case Myria.Mono.UI.ShopActionKind.OffSale when line != null:     remote.SetShopPrice(line.Index, line.ItemId, 0); break;
+            case Myria.Mono.UI.ShopActionKind.Withdraw when line != null:    remote.WithdrawShopItem(line.Index, line.ItemId, 1); break;
+            case Myria.Mono.UI.ShopActionKind.WithdrawAll when line != null: remote.WithdrawShopItem(line.Index, line.ItemId, line.Quantity); break;
+            case Myria.Mono.UI.ShopActionKind.CloseShop: remote.CloseShop(); break;
+            case Myria.Mono.UI.ShopActionKind.Done:      _ownShopOpen = false; break;
+        }
+    }
+
+    /// <summary>Someone else's shop: pick a listing and an amount, Buy. Walking away, Escape or
+    /// Done close it.</summary>
+    private void HandleBrowseWindow(ShopView view, MouseState ms, KeyboardState kb)
+    {
+        var remote = _remote!;
+        bool stillThere = remote.ShopSpots.Any(s => string.Equals(s.Owner, view.Owner, StringComparison.OrdinalIgnoreCase)
+            && System.Numerics.Vector2.Distance(new(_pos.X, _pos.Z), new(s.X, s.Z)) <= Myria.Mono.Lib.Trading.ShopRules.BrowseRange + 1f);
+        if (!stillThere || (kb.IsKeyDown(Keys.Escape) && !_prevKb.IsKeyDown(Keys.Escape))) { remote.StopBrowsingShop(); return; }
+        int wheel = ms.ScrollWheelValue - _prevMouse.ScrollWheelValue;
+        if (wheel != 0) _shopWindow.Scroll(Math.Sign(wheel), ms.Position, _sw, _sh, 0, view.Listings.Count);
+
+        bool left = ms.LeftButton == ButtonState.Released && _prevMouse.LeftButton == ButtonState.Pressed;
+        if (!left) return;
+        var action = _shopWindow.Click(ms.Position, false);
+        var line = view.Listings.FirstOrDefault(l => l.Index == action.Index);
+        switch (action.Kind)
+        {
+            case Myria.Mono.UI.ShopActionKind.Select:  _shopWindow.Select(action.Index); break;
+            case Myria.Mono.UI.ShopActionKind.MoreQty when line != null: _shopWindow.ChangeQuantity(+1, line.Quantity); break;
+            case Myria.Mono.UI.ShopActionKind.LessQty when line != null: _shopWindow.ChangeQuantity(-1, line.Quantity); break;
+            case Myria.Mono.UI.ShopActionKind.Buy when line != null:
+                remote.BuyFromShop(view.Owner, line.Index, line.ItemId, Math.Min(_shopWindow.Quantity, line.Quantity));
+                break;
+            case Myria.Mono.UI.ShopActionKind.Done: remote.StopBrowsingShop(); break;
+        }
+    }
+
+    private void DrawShopStall(GraphicsDevice gd, ShopSpotState stall)
+    {
+        // A small raised awning: two coloured quads, gold when open, grey for the own hidden one.
+        var col = stall.Open ? new Color(200, 90, 60) : new Color(110, 110, 110);
+        float x = stall.X, z = stall.Z;
+        float y = TerrainHeights.GetHeight(_heights, _navMesh, _navMesh.FindFaceIndex(new System.Numerics.Vector2(x, z)), x, z);
+        const float hs = 0.7f, top = 1.6f;
+        var verts = new VertexPositionColor[]
+        {
+            new(new Vector3(x - hs, y + top, z - hs), col),
+            new(new Vector3(x + hs, y + top, z - hs), col),
+            new(new Vector3(x - hs, y + top, z + hs), col),
+            new(new Vector3(x + hs, y + top, z + hs), col),
+            new(new Vector3(x - 0.08f, y, z), Color.SaddleBrown),
+            new(new Vector3(x + 0.08f, y, z), Color.SaddleBrown),
+            new(new Vector3(x - 0.08f, y + top, z), Color.SaddleBrown),
+            new(new Vector3(x + 0.08f, y + top, z), Color.SaddleBrown),
+        };
+        int[] idx = [0, 1, 2, 1, 3, 2, 0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 4, 6, 5, 5, 6, 7];
+        _effect.World = Matrix.Identity;
+        foreach (var pass in _effect.CurrentTechnique.Passes)
+        {
+            pass.Apply();
+            gd.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, verts, 0, verts.Length, idx, 0, idx.Length / 3);
+        }
+    }
+
+    private void DrawShopLabels(SpriteBatch sb)
+    {
+        if (_remote == null) return;
+        var gd = ScreenManager.Instance.GraphicsDevice;
+        foreach (var stall in _remote.ShopSpots)
+        {
+            float y = TerrainHeights.GetHeight(_heights, _navMesh, _navMesh.FindFaceIndex(new System.Numerics.Vector2(stall.X, stall.Z)), stall.X, stall.Z);
+            Vector3 screen = gd.Viewport.Project(new Vector3(stall.X, y + 2.0f, stall.Z), _lastProj, _lastView, Matrix.Identity);
+            if (screen.Z >= 1f) continue;
+            string text = Assets.SafeString(LF("mono.shop.stall_label", stall.Owner));
+            var size = Assets.FontSmall.MeasureString(text);
+            var pos = new Vector2(screen.X - size.X / 2f, screen.Y - size.Y);
+            Gfx.Text(sb, Assets.FontSmall, text, pos + Vector2.One, Color.Black * 0.6f);
+            Gfx.Text(sb, Assets.FontSmall, text, pos, stall.Open ? new Color(240, 170, 120) : Theme.ForegroundDim);
         }
     }
 
@@ -1635,6 +1803,8 @@ public class WorldScreen : Screen
         _effect.TextureEnabled = false;
         foreach (var spot in _host.LootSpots)
             DrawLootDrop(gd, spot);
+        if (_remote != null)
+            foreach (var stall in _remote.ShopSpots) DrawShopStall(gd, stall);
         _effect.TextureEnabled = true;
 
         // Waypoint shrines (geometry baked into decoVerts, but WorldWaypoint also has its own mesh)
@@ -1683,6 +1853,10 @@ public class WorldScreen : Screen
             _chat.Draw(sb, _sw, _sh);
             if (_remote.Trade is { } openTrade)
                 _tradeWindow.Draw(sb, _sw, _sh, openTrade, _player.Inventory.Items, Mouse.GetState().Position);
+            else if (_remote.ShopView is { } browsed)
+                _shopWindow.DrawBrowse(sb, _sw, _sh, browsed, _player.Money.Balance.BronzeTotal, Mouse.GetState().Position);
+            else if (_ownShopOpen && _remote.MyShop is { } myShop)
+                _shopWindow.DrawOwn(sb, _sw, _sh, myShop, _player.Inventory.Items, Mouse.GetState().Position);
         }
         if (_isDead)          DrawDeathOverlay(sb);
         if (_showInventory)   DrawInventoryOverlay(sb);
@@ -1703,6 +1877,7 @@ public class WorldScreen : Screen
             DrawNpcLabels(sb);
             DrawNodeLabels(sb);
             DrawOtherPlayerLabels(sb);
+            DrawShopLabels(sb);
         }
 
         DrawSavedFlash(sb);
@@ -1923,6 +2098,11 @@ public class WorldScreen : Screen
             Color   promptCol  = Color.White;
             if (nearNpc != null)   { prompt = LF("mono.world.talk_to", nearNpc.Name); promptCol = new Color(80, 200, 120); }
             else if (nearLoot)     { prompt = L("mono.world.pick_up");                 promptCol = Theme.GoldSoft; }
+            else if (NearbyShop() is { } stall)
+            {
+                prompt = !stall.Open || IsMe(stall.Owner) ? L("mono.shop.prompt_own") : LF("mono.shop.prompt", stall.Owner);
+                promptCol = new Color(240, 170, 120);
+            }
             else if (NearbyWaypoint() != null) { prompt = L("mono.world.use_waypoint"); promptCol = new Color(100, 180, 255); }
 
             if (prompt != null)
