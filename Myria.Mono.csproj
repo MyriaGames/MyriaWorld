@@ -31,6 +31,7 @@
     <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="10.0.15" />
     <PackageReference Include="MonoGame.Framework.DesktopGL" Version="3.8.*" />
     <PackageReference Include="MonoGame.Content.Builder.Task" Version="3.8.*" />
+    <PackageReference Include="SharpGLTF.Core" Version="1.0.7" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Myria.Lib\Myria.Lib.Core\Myria.Lib.Core.csproj" />
@@ -74,6 +75,10 @@
     </Content>
     <!-- Item icons, rendered from Myria.Wpf's Assets/Icons.xaml by Tools/IconRenderer (the WPF icons). -->
     <Content Include="Data\icons\**\*.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <!-- 3D models (KayKit, CC0; see CREDITS.md) and which entity uses which (Data/models/models.json). -->
+    <Content Include="Data\models\**\*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>

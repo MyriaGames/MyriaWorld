@@ -44,6 +44,10 @@
     <Content Include="..\..\Data\voice\**\*.wav" LinkBase="Data\voice\">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <!-- The shipped 3D models, so the loader and the model list are tested against the real files. -->
+    <Content Include="..\..\Data\models\**\*" LinkBase="Data\models\">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
 
 </Project>

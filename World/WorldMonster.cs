@@ -47,6 +47,10 @@ public sealed class WorldMonster
     /// <summary>Seconds remaining for the white hit-flash overlay. Set externally on damage.</summary>
     public float HitFlashTimer { get; set; }
 
+    /// <summary>The animated model (Data/models), or null: drawn as the box mesh below.</summary>
+    public Myria.Mono.Models.Avatar? Avatar { get; set; }
+    public bool AvatarResolved { get; set; }
+
     public VertexPositionColorTexture[] MeshVerts { get; }
     public int[]                        MeshIdx   { get; }
 

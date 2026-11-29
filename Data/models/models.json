@@ -1,0 +1,49 @@
+{
+  "_comment": "Which 3D model each entity uses. Models are KayKit (CC0, see CREDITS.md): characters/<model>.glb, weapons/<name>.gltf held in the right/left hand slot. height = world height of a scale-1 figure; tint multiplies the model's colours (hex RGB). Monsters are keyed by their name id (monster.<key>.name); monsters not listed keep their box shape.",
+  "height": 1.85,
+  "animations": [ "animations/Rig_Medium_General.glb", "animations/Rig_Medium_MovementBasic.glb" ],
+  "clips": {
+    "idle": "Idle_A",
+    "walk": "Walking_A",
+    "run": "Running_A",
+    "attack": "Interact",
+    "cast": "Throw",
+    "hit": "Hit_A",
+    "death": "Death_A"
+  },
+  "classes": {
+    "Knight":        { "model": "Knight",       "right": "sword_1handed",    "left": "shield_badge_color" },
+    "Fighter":       { "model": "Barbarian",    "right": "sword_1handed",    "left": "shield_round" },
+    "Barbarian":     { "model": "Barbarian",    "right": "axe_2handed" },
+    "SoulsKnight":   { "model": "Knight",       "right": "sword_2handed" },
+    "Cleric":        { "model": "Mage",         "right": "staff",            "left": "spellbook_open" },
+    "Druid":         { "model": "Ranger",       "right": "staff" },
+    "ElementalMage": { "model": "Mage",         "right": "staff" },
+    "ArcanMage":     { "model": "Mage",         "right": "wand",             "left": "spellbook_open" },
+    "RunicMage":     { "model": "Mage",         "right": "wand" },
+    "Archer":        { "model": "Ranger",       "left": "bow_withString" },
+    "Hunter":        { "model": "Ranger",       "right": "crossbow_1handed" },
+    "Rogue":         { "model": "Rogue_Hooded", "right": "dagger",           "left": "dagger" }
+  },
+  "defaultClass": { "model": "Knight", "right": "sword_1handed" },
+  "npcs": [ "Knight", "Mage", "Ranger", "Rogue", "Barbarian" ],
+  "monsters": {
+    "hollow_knight":     { "model": "Skeleton_Warrior", "right": "Skeleton_Blade",    "left": "Skeleton_Shield_Small_A", "scale": 1.1 },
+    "crypt_warden":      { "model": "Skeleton_Warrior", "right": "Skeleton_Axe",      "scale": 1.25 },
+    "scale_revenant":    { "model": "Skeleton_Warrior", "right": "Skeleton_Blade",    "tint": "B8D0C0" },
+    "barrow_wight":      { "model": "Skeleton_Rogue",   "right": "Skeleton_Blade",    "tint": "B0C0D8" },
+    "dread_archer":      { "model": "Skeleton_Rogue",   "right": "Skeleton_Crossbow" },
+    "nightwalker":       { "model": "Skeleton_Rogue",   "tint": "8070A0" },
+    "bodak":             { "model": "Skeleton_Minion",  "tint": "907080" },
+    "lich_hollow_crypt": { "model": "Skeleton_Mage",    "right": "Skeleton_Staff",    "scale": 1.2 },
+    "wraith":            { "model": "Skeleton_Mage",    "tint": "A0B0D0" },
+    "void_wraith":       { "model": "Skeleton_Mage",    "right": "Skeleton_Staff",    "tint": "9070C0" },
+    "bandit_marauder":   { "model": "Rogue_Hooded",     "right": "dagger",            "tint": "C8B8A8" },
+    "cinder_cultist":    { "model": "Mage",             "right": "staff",             "tint": "E09080" },
+    "forest_witch":      { "model": "Mage",             "right": "wand",              "tint": "A0D090" },
+    "tide_shaman":       { "model": "Mage",             "right": "staff",             "tint": "90C8D0" },
+    "blighted_huntsman": { "model": "Ranger",           "left": "bow_withString",     "tint": "B0B890" },
+    "goblin":            { "model": "Barbarian",        "right": "axe_1handed",       "scale": 0.7, "tint": "90C070" },
+    "troll":             { "model": "Barbarian",        "right": "axe_2handed",       "scale": 1.5, "tint": "90A890" }
+  }
+}

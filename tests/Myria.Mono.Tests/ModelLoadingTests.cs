@@ -1,0 +1,64 @@
+using Microsoft.Xna.Framework;
+using Myria.Mono.Models;
+using Xunit;
+
+namespace Myria.Mono.Tests;
+
+/// <summary>The glTF loader and CPU skinning, against the real KayKit files shipped in Data/models.</summary>
+public class ModelLoadingTests
+{
+    private static string File(params string[] parts) => Path.Combine(["Data", "models", .. parts]);
+
+    [Fact]
+    public void Knight_LoadsWithTheMediumRig_AndAPlausibleHeight()
+    {
+        var m = SkinnedModel.Load(File("characters", "Knight.glb"));
+        Assert.True(m.Skeleton.IndexOf("handslot.r") >= 0);
+        Assert.True(m.Skeleton.IndexOf("hips") >= 0);
+        Assert.True(m.VertexCount > 1000);
+        Assert.Single(m.Parts);                       // one texture
+        Assert.NotNull(m.Parts[0].ImageBytes);
+        Assert.InRange(m.Height, 1.5f, 4f);           // KayKit characters are about 2.5 units tall
+        Assert.All(m.Weights.Chunk(4), w => Assert.Equal(1f, w.Sum(), 3));
+    }
+
+    [Fact]
+    public void Animations_LoadByName_AndDriveARigWithADifferentBoneOrder()
+    {
+        var clips = AnimationClip.LoadAll(File("animations", "Rig_Medium_General.glb"));
+        foreach (var name in new[] { "Idle_A", "Death_A", "Hit_A", "Interact", "Throw" })
+            Assert.True(clips.ContainsKey(name), name);
+        var moves = AnimationClip.LoadAll(File("animations", "Rig_Medium_MovementBasic.glb"));
+        Assert.True(moves.ContainsKey("Running_A") && moves.ContainsKey("Walking_A"));
+
+        // Mage.glb lists the bones in another order than the animation file: binding is by name.
+        var mage = SkinnedModel.Load(File("characters", "Mage.glb"));
+        var anim = new Animator(mage);
+        anim.Play(moves["Running_A"]);
+        anim.Update(0.2f);
+        anim.Skin(Color.White);
+        Assert.All(anim.Vertices, v => Assert.False(float.IsNaN(v.Position.X) || float.IsNaN(v.Position.Y)));
+        float top = anim.Vertices.Max(v => v.Position.Y), bottom = anim.Vertices.Min(v => v.Position.Y);
+        Assert.InRange(top - bottom, mage.Height * 0.7f, mage.Height * 1.3f);   // still upright, not exploded
+        Assert.NotNull(anim.NodeWorld("handslot.r"));
+    }
+
+    [Fact]
+    public void AClipPlayedOnce_HoldsItsLastFrame()
+    {
+        var clips = AnimationClip.LoadAll(File("animations", "Rig_Medium_General.glb"));
+        var anim = new Animator(SkinnedModel.Load(File("characters", "Skeleton_Minion.glb")));
+        anim.Play(clips["Death_A"], loop: false);
+        anim.Update(10f);
+        Assert.True(anim.Finished);
+        Assert.Equal(clips["Death_A"].Duration, anim.Time, 3);
+    }
+
+    [Fact]
+    public void Weapons_LoadAsStaticModels_WithTheirSideTexture()
+    {
+        var sword = StaticModel.Load(File("weapons", "sword_1handed.gltf"));
+        Assert.NotEmpty(sword.Positions);
+        Assert.Contains(sword.Parts, p => p.ImageBytes != null);
+    }
+}

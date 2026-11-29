@@ -20,6 +20,12 @@ public sealed class WorldNpc
     /// <summary>Underlying Myria.Lib.Core NPC, used for quest and shop lookups.</summary>
     public Npc                   Source        { get; }
 
+    /// <summary>The animated model (Data/models), or null: drawn as the box mesh.</summary>
+    public Myria.Mono.Models.Avatar? Avatar { get; set; }
+    public bool AvatarResolved { get; set; }
+    /// <summary>Facing (turns toward a nearby player when it has a model).</summary>
+    public float Yaw { get; set; }
+
     public const float InteractRange = 2.5f;
 
     // Backward-compat aliases used by WorldScreen

@@ -42,6 +42,12 @@ public class WorldScreen : Screen
     private int[]                        _playerIdx   = null!;
     private VertexPositionColorTexture[] _otherPlayerVerts = null!;
 
+    // 3D models (Data/models, KayKit): null pieces fall back to the box meshes.
+    private Myria.Mono.Models.ModelLibrary? _models;
+    private Myria.Mono.Models.Avatar? _playerAvatar;
+    private string? _playerAvatarClass;
+    private readonly Dictionary<int, (Myria.Mono.Models.Avatar? Avatar, string Class, float NextSwing)> _otherAvatars = new();
+
     // ── Room tracking ─────────────────────────────────────────────────────────
     private int    _currentFace = -1;
     private Room?  _currentRoom;
@@ -314,6 +320,7 @@ public class WorldScreen : Screen
         _worldNpcs.AddRange(WorldNpc.SpawnAll(_navMesh, _buildings, _heights));
 
         BuildCharacterMesh();
+        _models = Myria.Mono.Models.ModelLibrary.TryLoad(gd);
         ComputeSkillBarBounds();
 
         _questLogOverlay.Tracked   += q => _trackedQuest = q;
@@ -458,6 +465,7 @@ public class WorldScreen : Screen
         SyncPlayerFromSim();
         // Online, monsters arrive with snapshots after a face change: refresh the list every frame.
         if (Online) _monsters = GetOrSpawnMonsters(_currentFace);
+        UpdateAvatars(dt);
         if (_simPlayer.Position != posBefore && _footstepTimer <= 0f)
         {
             float pitch = _currentTerrain is "dungeon" or "cave" ? -0.3f : 0f;
@@ -1488,6 +1496,55 @@ public class WorldScreen : Screen
         }
     }
 
+    /// <summary>Creates the models on first sight and advances their animations (player, other
+    /// players, monsters, NPCs). Without Data/models nothing happens and the boxes are drawn.</summary>
+    private void UpdateAvatars(float dt)
+    {
+        if (_models is null) return;
+        var cfg = _models.Config;
+
+        if (_playerAvatarClass != _player.Class)
+        {
+            _playerAvatarClass = _player.Class;
+            _playerAvatar = _models.Create(cfg.ForClass(_player.Class));
+        }
+        _playerAvatar?.Update(dt, _pos, _isDead);
+
+        var seen = new HashSet<int>();
+        foreach (var other in _host.OtherPlayers)
+        {
+            seen.Add(other.Id);
+            if (!_otherAvatars.TryGetValue(other.Id, out var entry) || entry.Class != other.Class)
+                entry = (_models.Create(cfg.ForClass(other.Class)), other.Class, 0f);
+            if (entry.Avatar is { } av)
+            {
+                // Snapshots say whether they're fighting, not each swing: swing every 1.4 s meanwhile.
+                entry.NextSwing -= dt;
+                if (other.Attacking && !other.IsDead && entry.NextSwing <= 0f) { av.Attack(); entry.NextSwing = 1.4f; }
+                av.Update(dt, PositionOf(other), other.IsDead);
+            }
+            _otherAvatars[other.Id] = entry;
+        }
+        foreach (int gone in _otherAvatars.Keys.Where(id => !seen.Contains(id)).ToList()) _otherAvatars.Remove(gone);
+
+        foreach (var m in _monsters)
+        {
+            if (!m.AvatarResolved) { m.AvatarResolved = true; m.Avatar = _models.Create(cfg.ForMonster(m.Data.Name)); }
+            m.Avatar?.Update(dt, m.Position, !m.IsAlive);
+        }
+
+        foreach (var npc in _npcs.Concat(_worldNpcs))
+        {
+            if (!npc.AvatarResolved) { npc.AvatarResolved = true; npc.Avatar = _models.Create(cfg.ForNpc(npc.Source?.Id ?? npc.Name)); }
+            if (npc.Avatar is not { } av) continue;
+            var to = _pos - npc.Position; to.Y = 0f;
+            float target = to.LengthSquared() < 64f ? MathF.Atan2(to.X, to.Z) : npc.Yaw;
+            float diff = MathHelper.WrapAngle(target - npc.Yaw);
+            npc.Yaw += diff * Math.Min(1f, dt * 5f);
+            av.Update(dt, npc.Position);
+        }
+    }
+
     private WorldMonster ViewOf(SimMonster sim)
     {
         if (_monsterViews.TryGetValue(sim, out var view)) return view;
@@ -1514,10 +1571,13 @@ public class WorldScreen : Screen
             switch (e)
             {
                 case MonsterDamagedEvent d when d.Source == DamageSource.AutoAttack:
+                    _playerAvatar?.Attack();
+                    ViewOf(d.Monster).Avatar?.Hit();
                     AddFloatText(d.Crit ? LF("mono.world.crit", d.Damage) : $"-{d.Damage}",
                                  d.Crit ? new Color(255, 200, 60) : new Color(220, 120, 80));
                     break;
                 case MonsterDamagedEvent d when d.Source == DamageSource.Skill:
+                    ViewOf(d.Monster).Avatar?.Hit();
                     AddFloatText($"-{d.Damage}", new Color(220, 80, 80));
                     break;
                 case MonsterDamagedEvent d when d.Source == DamageSource.AreaSkill:
@@ -1527,9 +1587,11 @@ public class WorldScreen : Screen
                     ShowInfo(LF("mono.world.poison_tick", d.Damage), new Color(80, 200, 80));
                     break;
                 case MissedEvent:
+                    _playerAvatar?.Attack();
                     ShowInfo(L("mono.world.miss"), new Color(180, 180, 180));
                     break;
                 case DodgedEvent dodged:
+                    ViewOf(dodged.Monster).Avatar?.Attack();
                     AddFloatText(L("mono.world.dodge"), new Color(170, 200, 230));
                     if (dodged.Monster.IsRanged) Shoot(dodged.Monster);
                     break;
@@ -1546,6 +1608,7 @@ public class WorldScreen : Screen
                     AddFloatText(LF("mono.world.heal_hp", h.Amount), new Color(80, 200, 80));
                     break;
                 case SkillCastEvent:
+                    _playerAvatar?.Cast();
                     AudioService.Play(Sfx.SkillCast, 0.55f);
                     break;
                 case MonsterKilledEvent k:
@@ -1571,6 +1634,8 @@ public class WorldScreen : Screen
                     LeaveOnline(dc.Reason);
                     return;
                 case PlayerHitEvent hit:
+                    ViewOf(hit.Monster).Avatar?.Attack();
+                    _playerAvatar?.Hit();
                     AddFloatText(LF("mono.world.dmg_hp", hit.Damage), new Color(200, 80, 60));
                     if (hit.Monster.IsRanged) Shoot(hit.Monster);
                     break;
@@ -1945,7 +2010,7 @@ public class WorldScreen : Screen
         gd.Clear(_weather.SkyColor);
 
         gd.DepthStencilState = DepthStencilState.Default;
-        gd.RasterizerState   = RasterizerState.CullCounterClockwise;
+        gd.RasterizerState   = RasterizerState.CullClockwise;   // fronts are counter-clockwise (glTF and MeshBuilder)
         gd.BlendState        = BlendState.Opaque;
         // Wrap (not Clamp) so every textured mesh's UVs — computed from world-space
         // edge lengths in MeshBuilder/NavMeshRenderer — repeat instead of stretching
@@ -1972,7 +2037,7 @@ public class WorldScreen : Screen
         // Navmesh floor
         _navRenderer.Draw(gd, _effect);
 
-        gd.RasterizerState = RasterizerState.CullCounterClockwise;
+        gd.RasterizerState = RasterizerState.CullClockwise;
         _effect.TextureEnabled = true;
 
         // Worn dirt path strips connecting rooms, and monster-spawn clearing decals —
@@ -1990,6 +2055,7 @@ public class WorldScreen : Screen
         // NPCs
         foreach (var npc in _npcs)
         {
+            if (npc.Avatar is { } npcAvatar) { npcAvatar.Draw(gd, _effect, npcAvatar.WorldAt(npc.Position, npc.Yaw)); continue; }
             _effect.World = Matrix.CreateTranslation(npc.Position);
             foreach (var pass in _effect.CurrentTechnique.Passes)
             {
@@ -2026,6 +2092,21 @@ public class WorldScreen : Screen
                 _effect.TextureEnabled = true;
             }
 
+            // Status overlay (additive): white flash on hit, dim colour tint for poison/stun
+            float flashAmt  = m.HitFlashTimer > 0f ? Math.Clamp(m.HitFlashTimer / 0.18f, 0f, 1f) : 0f;
+            Color overlayCol = m.HitFlashTimer > 0f ? Color.White
+                             : m.IsPoisoned         ? new Color(30, 130, 30)
+                             : m.IsStunned           ? new Color(60, 60, 160)
+                             : Color.Transparent;
+
+            if (m.Avatar is { } monsterAvatar)
+            {
+                float oa0 = m.HitFlashTimer > 0f ? flashAmt * 0.6f : 0.30f;
+                monsterAvatar.Draw(gd, _effect, monsterAvatar.WorldAt(m.Position, m.Yaw),
+                                   overlayCol == Color.Transparent ? null : overlayCol * oa0);
+                continue;
+            }
+
             _effect.World = Matrix.CreateRotationY(m.Yaw) * Matrix.CreateTranslation(m.Position);
             foreach (var pass in _effect.CurrentTechnique.Passes)
             {
@@ -2034,13 +2115,6 @@ public class WorldScreen : Screen
                     m.MeshVerts, 0, m.MeshVerts.Length,
                     m.MeshIdx,   0, m.MeshIdx.Length / 3);
             }
-
-            // Status overlay (additive): white flash on hit, dim colour tint for poison/stun
-            float flashAmt  = m.HitFlashTimer > 0f ? Math.Clamp(m.HitFlashTimer / 0.18f, 0f, 1f) : 0f;
-            Color overlayCol = m.HitFlashTimer > 0f ? Color.White
-                             : m.IsPoisoned         ? new Color(30, 130, 30)
-                             : m.IsStunned           ? new Color(60, 60, 160)
-                             : Color.Transparent;
 
             if (overlayCol != Color.Transparent)
             {
@@ -2051,8 +2125,10 @@ public class WorldScreen : Screen
             }
         }
 
-        // Character (hidden while dead)
-        if (!_isDead)
+        // Character: the model (which plays its death), or the box figure (hidden while dead)
+        if (_playerAvatar != null)
+            _playerAvatar.Draw(gd, _effect, _playerAvatar.WorldAt(_pos, _yaw));
+        else if (!_isDead)
         {
             _effect.World = Matrix.CreateRotationY(_yaw) * Matrix.CreateTranslation(_pos);
             foreach (var pass in _effect.CurrentTechnique.Passes)
@@ -2067,6 +2143,11 @@ public class WorldScreen : Screen
         // Other players (online, P3): the same figure in other colours, hidden while dead
         foreach (var other in _host.OtherPlayers)
         {
+            if (_otherAvatars.TryGetValue(other.Id, out var oa) && oa.Avatar is { } otherAvatar)
+            {
+                otherAvatar.Draw(gd, _effect, otherAvatar.WorldAt(PositionOf(other), other.Yaw));
+                continue;
+            }
             if (other.IsDead) continue;
             _effect.World = Matrix.CreateRotationY(other.Yaw) * Matrix.CreateTranslation(PositionOf(other));
             foreach (var pass in _effect.CurrentTechnique.Passes)
@@ -2115,9 +2196,10 @@ public class WorldScreen : Screen
         }
         _effect.World = Matrix.Identity;
 
-        // NPCs (static entities — no rotation needed)
+        // NPCs (static entities; a model turns toward a nearby player)
         foreach (var npc in _worldNpcs)
         {
+            if (npc.Avatar is { } npcAvatar) { npcAvatar.Draw(gd, _effect, npcAvatar.WorldAt(npc.Position, npc.Yaw)); continue; }
             _effect.World = Matrix.CreateTranslation(npc.Position);
             foreach (var pass in _effect.CurrentTechnique.Passes)
             {

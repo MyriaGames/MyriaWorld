@@ -1,0 +1,256 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Graphics;
+
+namespace Myria.Mono.Models;
+
+/// <summary>What an entity looks like: a character model, what it holds, its size and colour.</summary>
+public sealed record AvatarSpec(string Model, string? Right = null, string? Left = null, float Scale = 1f, string? Tint = null)
+{
+    public Color TintColor => Tint is { Length: 6 } hex && int.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out int rgb)
+        ? new Color((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF) : Color.White;
+}
+
+/// <summary>Data/models/models.json: which model players (by class), NPCs and monsters use.</summary>
+public sealed class ModelConfig
+{
+    public float Height { get; init; } = 1.85f;
+    public List<string> Animations { get; init; } = [];
+    public Dictionary<string, string> Clips { get; init; } = new();
+    public Dictionary<string, AvatarSpec> Classes { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+    public AvatarSpec? DefaultClass { get; init; }
+    public List<string> Npcs { get; init; } = [];
+    public Dictionary<string, AvatarSpec> Monsters { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip,
+    };
+
+    public static ModelConfig Parse(string json) => JsonSerializer.Deserialize<ModelConfig>(json, Options) ?? new();
+
+    public AvatarSpec ForClass(string? cls) =>
+        cls != null && Classes.TryGetValue(cls, out var s) ? s : DefaultClass ?? new AvatarSpec("Knight");
+
+    /// <summary>A monster's spec by its name key (<c>monster.goblin.name</c> or <c>goblin</c>), or null.</summary>
+    public AvatarSpec? ForMonster(string? nameKey) =>
+        MonsterKey(nameKey) is { } key && Monsters.TryGetValue(key, out var s) ? s : null;
+
+    /// <summary>A stable pick from the NPC models for an NPC id.</summary>
+    public AvatarSpec? ForNpc(string? npcId)
+    {
+        if (Npcs.Count == 0) return null;
+        int h = 17;
+        foreach (char ch in npcId ?? "") h = unchecked(h * 31 + ch);
+        return new AvatarSpec(Npcs[(int)((uint)h % (uint)Npcs.Count)]);
+    }
+
+    public static string? MonsterKey(string? nameKey)
+    {
+        if (string.IsNullOrEmpty(nameKey)) return null;
+        string k = nameKey;
+        if (k.StartsWith("monster.", StringComparison.OrdinalIgnoreCase)) k = k[8..];
+        if (k.EndsWith(".name", StringComparison.OrdinalIgnoreCase)) k = k[..^5];
+        return k;
+    }
+}
+
+/// <summary>
+/// Loads and caches the models of Data/models on first use and makes <see cref="Avatar"/>s from
+/// <see cref="AvatarSpec"/>s. Anything missing or broken yields null, and the caller keeps its box.
+/// </summary>
+public sealed class ModelLibrary
+{
+    private readonly GraphicsDevice _gd;
+    private readonly string _root;
+    private readonly Dictionary<string, SkinnedModel?> _characters = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (StaticModel Model, VertexPositionColorTexture[] Verts)?> _props = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, AnimationClip> _clips = new(StringComparer.OrdinalIgnoreCase);
+
+    public ModelConfig Config { get; }
+
+    private ModelLibrary(GraphicsDevice gd, string root, ModelConfig config)
+    {
+        _gd = gd; _root = root; Config = config;
+        foreach (var file in config.Animations)
+            try { foreach (var (name, clip) in AnimationClip.LoadAll(Path.Combine(root, file))) _clips[name] = clip; }
+            catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[models] animations {file}: {ex.Message}"); }
+    }
+
+    /// <summary>The library for Data/models, or null if there's no models.json (the boxes stay).</summary>
+    public static ModelLibrary? TryLoad(GraphicsDevice gd, string root = "Data/models")
+    {
+        try
+        {
+            string path = Path.Combine(root, "models.json");
+            if (!File.Exists(path)) return null;
+            return new ModelLibrary(gd, root, ModelConfig.Parse(File.ReadAllText(path)));
+        }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[models] {ex.Message}"); return null; }
+    }
+
+    /// <summary>The clip for a role of models.json's "clips" (idle, walk, run, attack, cast, hit, death).</summary>
+    public AnimationClip? Clip(string role) =>
+        Config.Clips.TryGetValue(role, out var name) && _clips.TryGetValue(name, out var clip) ? clip : null;
+
+    public Avatar? Create(AvatarSpec? spec)
+    {
+        if (spec is null || Character(spec.Model) is not { } model) return null;
+        return new Avatar(this, model, Prop(spec.Right), Prop(spec.Left),
+                          Config.Height * spec.Scale / model.Height, spec.TintColor);
+    }
+
+    private SkinnedModel? Character(string name)
+    {
+        if (_characters.TryGetValue(name, out var cached)) return cached;
+        SkinnedModel? model = null;
+        try
+        {
+            model = SkinnedModel.Load(Path.Combine(_root, "characters", name + ".glb"));
+            model.CreateTextures(_gd);
+        }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[models] character {name}: {ex.Message}"); }
+        return _characters[name] = model;
+    }
+
+    private (StaticModel Model, VertexPositionColorTexture[] Verts)? Prop(string? name)
+    {
+        if (string.IsNullOrEmpty(name)) return null;
+        if (_props.TryGetValue(name, out var cached)) return cached;
+        (StaticModel, VertexPositionColorTexture[])? prop = null;
+        try
+        {
+            var model = StaticModel.Load(Path.Combine(_root, "weapons", name + ".gltf"));
+            model.CreateTextures(_gd);
+            prop = (model, Animator.Bake(model, Color.White));
+        }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[models] prop {name}: {ex.Message}"); }
+        return _props[name] = prop;
+    }
+}
+
+/// <summary>
+/// An animated figure in the world: picks idle / walk / run from how fast it moves, plays attack,
+/// cast and hit once over that, and death to the end (held). Drawn with the world's effect.
+/// </summary>
+public sealed class Avatar
+{
+    private readonly ModelLibrary _lib;
+    private readonly Animator _anim;
+    private readonly (StaticModel Model, VertexPositionColorTexture[] Verts)? _right, _left;
+    private readonly float _scale;
+    private readonly Color _tint;
+    private Vector3? _lastPos;
+    private float _speed;
+    private bool _action;   // a one-shot clip (attack, cast, hit) is playing
+    private bool _dead;
+
+    public const float RunSpeed = 3.2f;
+
+    internal Avatar(ModelLibrary lib, SkinnedModel model,
+                    (StaticModel, VertexPositionColorTexture[])? right, (StaticModel, VertexPositionColorTexture[])? left,
+                    float scale, Color tint)
+    {
+        _lib = lib; _anim = new Animator(model); _right = right; _left = left; _scale = scale; _tint = tint;
+        _anim.Play(lib.Clip("idle"), fade: 0f, startAt: Random.Shared.NextSingle() * 1.5f);
+    }
+
+    /// <summary>Height of the figure in the world.</summary>
+    public float Height => _anim.Model.Height * _scale;
+
+    public void Attack() => OneShot("attack", 1.6f);
+    public void Cast()   => OneShot("cast", 1.4f);
+    public void Hit()    { if (!_action) OneShot("hit", 1.2f); }
+
+    private void OneShot(string role, float speed)
+    {
+        if (_dead || _lib.Clip(role) is not { } clip) return;
+        _anim.Play(clip, loop: false, speed: speed, fade: 0.08f, restart: true);
+        _action = true;
+    }
+
+    /// <summary>Advances the animation; <paramref name="position"/> gives the movement speed.</summary>
+    public void Update(float dt, Vector3 position, bool dead = false)
+    {
+        if (dt > 0f && _lastPos is { } last)
+        {
+            var d = position - last; d.Y = 0f;
+            float speed = d.Length() / dt;
+            if (speed > 30f) speed = 0f;                       // a teleport, not a run
+            _speed = MathHelper.Lerp(_speed, speed, Math.Min(1f, dt * 10f));
+        }
+        _lastPos = position;
+
+        if (dead)
+        {
+            if (!_dead) { _dead = true; _action = false; _anim.Play(_lib.Clip("death"), loop: false, fade: 0.1f); }
+        }
+        else
+        {
+            if (_dead) { _dead = false; _anim.Play(_lib.Clip("idle"), fade: 0f, restart: true); }
+            if (_action && _anim.Finished) _action = false;
+            if (!_action)
+            {
+                if (_speed > RunSpeed)      _anim.Play(_lib.Clip("run"),  speed: Math.Clamp(_speed / 5.5f, 0.7f, 1.6f));
+                else if (_speed > 0.4f)     _anim.Play(_lib.Clip("walk"), speed: Math.Clamp(_speed / 2f, 0.6f, 1.6f));
+                else                        _anim.Play(_lib.Clip("idle"));
+            }
+        }
+        _anim.Update(dt);
+    }
+
+    /// <summary>The figure's model-to-world transform at a spot, facing <paramref name="yaw"/>.</summary>
+    public Matrix WorldAt(Vector3 position, float yaw) =>
+        Matrix.CreateScale(_scale) * Matrix.CreateRotationY(yaw) * Matrix.CreateTranslation(position);
+
+    /// <summary>Skins and draws the figure (and what it holds) with <paramref name="effect"/>'s textured
+    /// vertex-colour setup. <paramref name="overlay"/> (if set) draws it once more flat in that colour.</summary>
+    public void Draw(GraphicsDevice gd, BasicEffect effect, Matrix world, Color? overlay = null)
+    {
+        _anim.Skin(_tint);
+        var verts = _anim.Vertices;
+        foreach (var part in _anim.Model.Parts)
+            DrawMesh(gd, effect, world, verts, part.Indices, part.Texture);
+        if (_right is { } r && _anim.NodeWorld("handslot.r") is { } rh)
+            foreach (var part in r.Model.Parts) DrawMesh(gd, effect, rh * world, r.Verts, part.Indices, part.Texture);
+        if (_left is { } l && _anim.NodeWorld("handslot.l") is { } lh)
+            foreach (var part in l.Model.Parts) DrawMesh(gd, effect, lh * world, l.Verts, part.Indices, part.Texture);
+
+        if (overlay is { } col && col.A > 0)
+        {
+            var flat = new VertexPositionColor[verts.Length];
+            for (int i = 0; i < verts.Length; i++) flat[i] = new VertexPositionColor(verts[i].Position, col);
+            bool tex = effect.TextureEnabled;
+            effect.TextureEnabled = false;
+            var blend = gd.BlendState;
+            gd.BlendState = BlendState.Additive;
+            effect.World = world;
+            foreach (var part in _anim.Model.Parts)
+                foreach (var pass in effect.CurrentTechnique.Passes)
+                {
+                    pass.Apply();
+                    gd.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, flat, 0, flat.Length, part.Indices, 0, part.Indices.Length / 3);
+                }
+            gd.BlendState = blend;
+            effect.TextureEnabled = tex;
+        }
+    }
+
+    private static void DrawMesh(GraphicsDevice gd, BasicEffect effect, Matrix world,
+                                 VertexPositionColorTexture[] verts, int[] indices, Texture2D? texture)
+    {
+        if (indices.Length == 0) return;
+        var oldTex = effect.Texture;
+        if (texture != null) effect.Texture = texture;
+        effect.World = world;
+        foreach (var pass in effect.CurrentTechnique.Passes)
+        {
+            pass.Apply();
+            gd.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, verts, 0, verts.Length, indices, 0, indices.Length / 3);
+        }
+        effect.Texture = oldTex;
+    }
+}
