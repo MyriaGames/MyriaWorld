@@ -178,7 +178,7 @@ public class OnlineCharacterSelectScreen : Screen
                 BackToLogin();
                 break;
             default:
-                ShowError(LF(RealmCharacterMessages.DeleteErrorKey(result), name));
+                ShowError(LF(RealmCharacterMessages.DeleteErrorKey(result, ServerApiService.LastErrorCode), name));
                 break;
         }
     }

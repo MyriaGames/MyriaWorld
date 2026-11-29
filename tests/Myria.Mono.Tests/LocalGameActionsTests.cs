@@ -388,6 +388,17 @@ public class LocalGameActionsTests
     // ── Misc ──────────────────────────────────────────────────────────────────
 
     [Fact]
+    public void Gather_WhileFightingOrDead_IsRefused()
+    {
+        _room = 1;
+        _inCombat = true;
+        Assert.Equal("in_combat", Run(Actions.GatherAsync(1)).Reason);
+        _inCombat = false;
+        _player.CurrentHealth = 0;
+        Assert.Equal("dead", Run(Actions.GatherAsync(1)).Reason);
+    }
+
+    [Fact]
     public void Gather_InAnotherRoom_IsRefused()
     {
         _room = 1;

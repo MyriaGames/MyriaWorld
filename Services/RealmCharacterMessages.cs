@@ -25,8 +25,9 @@ public static class RealmCharacterMessages
     };
 
     /// <summary>Locale key for a failed delete ({0}: the name).</summary>
-    public static string DeleteErrorKey(RealmCallResult result) => result switch
+    public static string DeleteErrorKey(RealmCallResult result, string? code = null) => result switch
     {
+        RealmCallResult.Refused when code == "in_play" => "mono.online.err.in_play",
         RealmCallResult.NotFound => "mono.online.err.not_found",
         RealmCallResult.Banned   => "mono.online.err.banned",
         _                        => "mono.online.err.server",

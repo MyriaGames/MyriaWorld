@@ -28,6 +28,7 @@ public class RealmCharacterMessagesTests
         Assert.Equal("mono.online.err.banned", RealmCharacterMessages.CreateErrorKey(RealmCallResult.Banned, null));
         Assert.Equal("mono.online.err.server", RealmCharacterMessages.CreateErrorKey(RealmCallResult.ServerError, null));
         Assert.Equal("mono.online.err.not_found", RealmCharacterMessages.DeleteErrorKey(RealmCallResult.NotFound));
+        Assert.Equal("mono.online.err.in_play", RealmCharacterMessages.DeleteErrorKey(RealmCallResult.Refused, "in_play"));
         Assert.Equal("mono.online.err.banned", RealmCharacterMessages.DeleteErrorKey(RealmCallResult.Banned));
         Assert.Equal("mono.online.err.server", RealmCharacterMessages.DeleteErrorKey(RealmCallResult.ServerError));
     }

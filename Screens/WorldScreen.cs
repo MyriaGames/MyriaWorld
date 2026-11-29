@@ -1878,6 +1878,12 @@ public class WorldScreen : Screen
                 case "skill_too_low": // spots can require a job skill level (Lib v0.3)
                     AddFloatText(L("mono.world.gather_skill_low"), new Color(200, 165, 60));
                     break;
+                case "in_combat":
+                    AddFloatText(L("mono.world.gather_in_combat"), new Color(200, 120, 60));
+                    break;
+                case "dead":
+                    AddFloatText(L("mono.world.gather_dead"), new Color(200, 80, 60));
+                    break;
                 default: // depleted, no_spots, wrong_room
                     AddFloatText(LF("mono.world.node_depleted", node.Label), new Color(160, 140, 100));
                     break;
