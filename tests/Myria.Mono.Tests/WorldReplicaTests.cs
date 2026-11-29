@@ -208,7 +208,7 @@ public class WorldReplicaTests
         r.ApplyEvents([
             new NetEvent(NetEventKind.MonsterDamaged, 7, 15, Crit: true, Code: "AutoAttack"),
             new NetEvent(NetEventKind.Dodged, 7),
-            new NetEvent(NetEventKind.MonsterKilled, 7, 25, Items: [new LootLine("item.bone", 2)], Quests: ["q.first"], Dropped: 1),
+            new NetEvent(NetEventKind.MonsterKilled, 7, 25, Items: [new LootLine("item.bone", 2)], Quests: ["q.first"], Text: "Brom"),
             new NetEvent(NetEventKind.MonsterDamaged, 999, 5),                 // unknown monster: skipped
             new NetEvent(NetEventKind.FaceChanged, Count: 1),                  // predicted locally: skipped
             new NetEvent(NetEventKind.WaypointDiscovered, Count: 1, Text: "Royas"),
@@ -221,7 +221,7 @@ public class WorldReplicaTests
         var kill = Assert.Single(events.OfType<RemoteKillEvent>());
         Assert.Equal(25, kill.Summary.Xp);
         Assert.Equal([new LootLine("item.bone", 2)], kill.Summary.Loot);
-        Assert.Equal(1, kill.Summary.DroppedCount);
+        Assert.Equal("Brom", kill.Summary.LootMaster);
         Assert.Equal("Royas", Assert.Single(events.OfType<WaypointDiscoveredEvent>()).Waypoint.Name);
         Assert.DoesNotContain(events, e => e is FaceChangedEvent);
     }

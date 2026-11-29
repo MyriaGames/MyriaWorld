@@ -1103,16 +1103,10 @@ public class WorldScreen : Screen
                     AudioService.Play(Sfx.SkillCast, 0.55f);
                     break;
                 case MonsterKilledEvent k:
-                    PresentKill(KillSummary.From(k.Reward));
+                    PresentKill(KillSummary.From(k));
                     break;
                 case RemoteKillEvent rk:
                     PresentKill(rk.Summary);
-                    break;
-                case PartyLootEvent pl:
-                    // MP5: you're the loot master; a party member's roll came to you.
-                    if (pl.Loot.Count > 0)
-                        AddFloatText(LF("mono.world.party_loot", LootText(pl.Loot), pl.From), new Color(170, 210, 120));
-                    if (pl.Dropped > 0) AddFloatText(L("mono.world.loot_dropped"), Theme.Error);
                     break;
                 case WaypointDiscoveredEvent wd:
                     ShowQuestMsg(LF("mono.world.waypoint_discovered", wd.Waypoint.Name), new Color(100, 180, 255));
@@ -1403,22 +1397,16 @@ public class WorldScreen : Screen
         foreach (var quest in kill.QuestNames)
             AddFloatText(LF("mono.world.quest_complete", WorldDataService.Localize(quest)), Theme.GoldSoft);
 
-        if (kill.LootRecipient is { } master)
-        {
-            // MP5: the party's loot master got this roll.
-            if (kill.Loot.Count + kill.DroppedCount > 0)
-                AddFloatText(LF("mono.world.loot_to_master", master), new Color(120, 180, 255));
-            return;
-        }
-        if (kill.Loot.Count > 0)
-            AddFloatText(LootText(kill.Loot), new Color(170, 210, 120));
-        if (kill.DroppedCount > 0)
-            AddFloatText(L("mono.world.loot_dropped"), Theme.Error);
+        // MP5: the loot lies on the ground; the side with the most damage owns it.
+        if (kill.LootMaster is { } master)
+            AddFloatText(LF("mono.world.loot_to_master", master), new Color(120, 180, 255));
+        else if (kill.Loot.Count > 0)
+            AddFloatText(LF("mono.world.loot_on_ground", LootText(kill.Loot)), new Color(170, 210, 120));
     }
 
     private static string LootText(IEnumerable<LootLine> loot)
-        => string.Join(", ", loot.Select(l => l.Count > 1 ? $"+{l.Count} {WorldDataService.GetItemName(l.Name)}"
-                                                          : $"+{WorldDataService.GetItemName(l.Name)}"));
+        => string.Join(", ", loot.Select(l => l.Count > 1 ? $"{l.Count} {WorldDataService.GetItemName(l.Name)}"
+                                                          : WorldDataService.GetItemName(l.Name)));
 
     /// <summary>Interact near your loot: the sim (the realm online) picks up what fits.</summary>
     private void TryPickupNearbyLoot()

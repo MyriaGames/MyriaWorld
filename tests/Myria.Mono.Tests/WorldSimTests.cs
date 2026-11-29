@@ -393,26 +393,38 @@ public class WorldSimTests
             c.Inventory.Items.Add(new MaterialItem { Id = $"filler_{i}", Name = $"Filler {i}" });
     }
 
-    [Fact]
-    public void Kill_WithFullBags_LeavesTheLootOnTheGround_ForTheKillerOnly_PickedUpOnceThereIsRoom()
+    /// <summary>A alone beside a monster that drops two ore and dies to one hit.</summary>
+    private (WorldSim Sim, SimPlayer P, SimMonster M) OreMonster()
     {
         var sim = NewSim();
-        var p = sim.AddPlayer(1, Knight("Full"), new Vector2(10, 10));
-        var other = sim.AddPlayer(2, Knight("Other"), new Vector2(12, 10));
+        var p = sim.AddPlayer(1, Knight("Solo"), new Vector2(10, 10));
         var m = sim.MonstersOnFace(0)[0];
         m.Data.LootTable = [new MaterialItem { Id = "ore", Name = "Ore", StackSize = 2 }];
         m.Data.CurrentHealth = 1;
-        FillBags(p.Character);
         PlaceNextTo(sim, 1, m);
+        return (sim, p, m);
+    }
+
+    private static List<SimEvent> KillWith(WorldSim sim, int playerId, SimMonster m)
+    {
+        sim.SetTarget(playerId, m);
+        sim.StartAutoAttack(playerId);
+        return TickFor(sim, 5f).ToList();
+    }
+
+    [Fact]
+    public void Kill_DropsTheLootOnTheGround_ForTheKillerOnly_PickedUpWithinReach_OnceThereIsRoom()
+    {
+        var (sim, p, m) = OreMonster();
+        var other = sim.AddPlayer(2, Knight("Other"), new Vector2(12, 10));
         var killedAt = m.Position;
-        sim.SetTarget(1, m);
-        sim.StartAutoAttack(1);
-        var kill = Assert.Single(TickFor(sim, 5f).OfType<MonsterKilledEvent>());
-        Assert.Single(kill.Reward.Dropped);
+        var kill = Assert.Single(KillWith(sim, 1, m).OfType<MonsterKilledEvent>());
+        Assert.Equal(new LootLine("Ore", 2), Assert.Single(kill.Loot));
+        Assert.DoesNotContain(p.Character.Inventory.Items, i => i.Id == "ore");   // not straight into the bags
 
         var drop = Assert.Single(sim.DropsOf(1));
         Assert.Equal(killedAt, drop.Position);
-        Assert.Empty(sim.DropsOf(2));                                   // nobody else's
+        Assert.Empty(sim.DropsOf(2));                                   // a stranger doesn't see it
         sim.Teleport(2, killedAt);
         Assert.False(sim.PickUpLoot(2).Nearby);
 
@@ -421,6 +433,7 @@ public class WorldSimTests
         Assert.False(sim.PickUpLoot(1).Nearby);                         // too far
 
         sim.Teleport(1, killedAt + new Vector2(1f, 0f));
+        FillBags(p.Character);
         Assert.True(sim.IsNearLoot(1));
         var stillFull = sim.PickUpLoot(1);
         Assert.True(stillFull.Nearby && stillFull.Full);
@@ -436,22 +449,55 @@ public class WorldSimTests
     }
 
     [Fact]
-    public void LeavingTheWorld_LeavesNoLootBehind()
+    public void Drops_VanishAfterAWhile_OrWhenNobodyWhoMayTakeThemIsLeft()
     {
-        var sim = NewSim();
-        var p = sim.AddPlayer(1, Knight("Full"), new Vector2(10, 10));
-        var m = sim.MonstersOnFace(0)[0];
-        m.Data.LootTable = [new MaterialItem { Id = "ore", Name = "Ore" }];
-        m.Data.CurrentHealth = 1;
-        FillBags(p.Character);
-        PlaceNextTo(sim, 1, m);
-        sim.SetTarget(1, m);
-        sim.StartAutoAttack(1);
-        TickFor(sim, 5f);
+        var (sim, _, m) = OreMonster();
+        KillWith(sim, 1, m);
         Assert.Single(sim.DropsOf(1));
-
-        sim.RemovePlayer(1);
+        TickFor(sim, WorldSim.DropLifetime, 1f);
         Assert.Empty(sim.DropsOf(1));
+
+        var (sim2, _, m2) = OreMonster();
+        KillWith(sim2, 1, m2);
+        sim2.RemovePlayer(1);
+        sim2.AddPlayer(1, Knight("Solo"), new Vector2(10, 10));         // back again: it's gone
+        Assert.Empty(sim2.DropsOf(1));
+    }
+
+    [Fact]
+    public void TheLoot_GoesToWhoeverDealtTheMostDamage_NotTheKiller_ButXpToEveryone()
+    {
+        var (sim, a, m) = OreMonster();
+        var b = sim.AddPlayer(2, Knight("B"), m.Position + new Vector2(-1f, 0f));
+        m.AddThreat(2, 1f);
+        m.AddDamage(2, 500);                                            // B wore it down; A lands the last hit
+        var kills = KillWith(sim, 1, m).OfType<MonsterKilledEvent>().ToList();
+
+        Assert.Single(sim.DropsOf(2));
+        Assert.Empty(sim.DropsOf(1));
+        Assert.Empty(kills.Single(k => k.PlayerId == 1).Loot);
+        Assert.Equal(new LootLine("Ore", 2), Assert.Single(kills.Single(k => k.PlayerId == 2).Loot));
+        Assert.All(kills, k => Assert.Equal(m.Data.Exp, k.Reward.Xp));
+    }
+
+    [Fact]
+    public void APartysDamage_AddsUp_AndEveryMemberMayPickUp_WithoutALootMaster()
+    {
+        var (sim, a, m) = OreMonster();
+        var c = sim.AddPlayer(3, Knight("C"), m.Position + new Vector2(0f, 1f));
+        var b = sim.AddPlayer(2, Knight("B"), m.Position + new Vector2(-1f, 0f));   // a stranger
+        foreach (int id in new[] { 1, 3 }) sim.SetParty(id, 7);
+        m.AddThreat(2, 1f); m.AddThreat(3, 1f);
+        m.AddDamage(2, 300);                                            // more than either member alone,
+        m.AddDamage(1, 200); m.AddDamage(3, 200);                       // less than both together
+        KillWith(sim, 1, m);
+
+        Assert.Single(sim.DropsOf(1));
+        Assert.Single(sim.DropsOf(3));
+        Assert.Empty(sim.DropsOf(2));
+        sim.Teleport(3, m.Position);
+        Assert.Equal(new LootLine("Ore", 2), Assert.Single(sim.PickUpLoot(3).PickedUp));
+        Assert.Empty(sim.DropsOf(1));                                   // one drop, picked up once
     }
 
     [Fact]
@@ -524,7 +570,6 @@ public class WorldSimTests
         Assert.Equal([1, 2], kills.Select(k => k.PlayerId).OrderBy(x => x));
         var fallen = kills.Single(k => k.PlayerId == 2).Reward;
         Assert.Equal(0, fallen.Xp);
-        Assert.Empty(fallen.Looted);
         Assert.True(kills.Single(k => k.PlayerId == 1).Reward.Xp > 0);
         Assert.Equal(0, c.Character.Experience);
     }
@@ -587,50 +632,38 @@ public class WorldSimTests
         return (sim, a, b, m);
     }
 
-    private static int Ore(SimPlayer p) => p.Character.Inventory.Items.Where(i => i.Id == "ore").Sum(i => i.StackSize);
-
     [Fact]
-    public void ALootMaster_GetsThePartysRolls_WhenItFoughtToo()
+    public void ALootMaster_IsTheOnlyMemberWhoMayPickUpThePartysLoot()
     {
         var (sim, a, b, m) = LootParty();
-        sim.SetTarget(2, m);
-        sim.StartAutoAttack(2);                                      // B kills it; A stands by, in the party
-        var events = TickFor(sim, 5f);
+        var kills = KillWith(sim, 2, m).OfType<MonsterKilledEvent>().ToList();   // B kills it
 
-        Assert.Equal(2, Ore(a));                                     // its own roll and B's
-        Assert.Equal(0, Ore(b));
-        var bKill = events.OfType<MonsterKilledEvent>().Single(e => e.PlayerId == 2);
-        Assert.Equal("A", bKill.Reward.LootRecipient);
-        Assert.Equal(m.Data.Exp, bKill.Reward.Xp);                   // XP stays B's
-        var toA = Assert.Single(events.OfType<PartyLootEvent>());
-        Assert.Equal((1, "B"), (toA.PlayerId, toA.From));
-        Assert.Equal(new LootLine("Ore", 1), Assert.Single(toA.Loot));
+        var bKill = kills.Single(e => e.PlayerId == 2);
+        Assert.Equal("A", bKill.LootMaster);
+        Assert.Empty(bKill.Loot);
+        Assert.Equal(m.Data.Exp, bKill.Reward.Xp);                      // XP stays B's
+        Assert.Single(kills.Single(e => e.PlayerId == 1).Loot);
+        Assert.Empty(sim.DropsOf(2));
+        Assert.False(sim.PickUpLoot(2).Nearby);
+        Assert.Single(sim.PickUpLoot(1).PickedUp);
     }
 
     [Fact]
-    public void ALootMaster_WhoIsntThere_OrIsDead_DoesntTakeTheLoot()
+    public void ClearingTheLootMaster_LetsEveryMemberPickUp_AndLeavingThePartyLosesTheClaim()
     {
         var (sim, a, b, m) = LootParty();
-        sim.Teleport(1, new Vector2(150, 50));                       // another face: not in the fight
-        sim.SetTarget(2, m);
-        sim.StartAutoAttack(2);
-        TickFor(sim, 5f);
-        Assert.Equal((0, 1), (Ore(a), Ore(b)));
+        KillWith(sim, 2, m);
+        foreach (int id in new[] { 1, 2 }) sim.SetLootMaster(id, null);
+        Assert.Single(sim.DropsOf(2));
 
-        var (sim2, a2, b2, m2) = LootParty();
-        a2.IsDead = true;
-        sim2.SetTarget(2, m2);
-        sim2.StartAutoAttack(2);
-        TickFor(sim2, 5f);
-        Assert.Equal((0, 1), (Ore(a2), Ore(b2)));
-    }
+        var c = sim.AddPlayer(3, Knight("C"), m.Position);              // joins after the kill: not theirs
+        sim.SetParty(3, 7);
+        Assert.Empty(sim.DropsOf(3));
 
-    [Fact]
-    public void LeavingTheParty_ClearsTheLootMaster()
-    {
-        var (sim, _, b, _) = LootParty();
-        sim.SetParty(2, null);
+        sim.SetParty(2, null);                                          // B leaves the party
         Assert.Null(b.LootMasterId);
+        Assert.Empty(sim.DropsOf(2));
+        Assert.Single(sim.DropsOf(1));
     }
 
     [Fact]
