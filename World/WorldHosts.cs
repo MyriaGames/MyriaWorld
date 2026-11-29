@@ -118,6 +118,7 @@ public sealed class RemoteWorldHost : IWorldHost
         _subscriptions.Add(_hub.On<ShopState?>(WorldHubNames.MyShop, state => _inbox.Enqueue(() => MyShop = state)));
         _subscriptions.Add(_hub.On<ShopView?>(WorldHubNames.ShopView, view => _inbox.Enqueue(() => ShopView = view)));
         _subscriptions.Add(_hub.On<GuildInfo>(WorldHubNames.Guild, info => _inbox.Enqueue(() => Guild = info)));
+        _subscriptions.Add(_hub.On<FriendsInfo>(WorldHubNames.Friends, info => _inbox.Enqueue(() => Friends = info)));
         _hub.Closed += OnClosed;
     }
 
@@ -229,6 +230,21 @@ public sealed class RemoteWorldHost : IWorldHost
     public void SetTradeGold(long bronze) => Send(WorldHubNames.SetTradeGold, bronze);
     public void ReadyTrade() => Send(WorldHubNames.ReadyTrade);
     public void CancelTrade() => Send(WorldHubNames.CancelTrade);
+
+    // ── Friends and blocks (MP8) ──────────────────────────────────────────────
+
+    /// <summary>Friends, requests and blocks as the realm last sent them (null until then).</summary>
+    public FriendsInfo? Friends { get; private set; }
+
+    public void RequestFriend(string name) => Send(WorldHubNames.RequestFriend, name);
+    public void AcceptFriend(string name) => Send(WorldHubNames.AcceptFriend, name);
+    public void RemoveFriend(string name) => Send(WorldHubNames.RemoveFriend, name);
+    public void BlockCharacter(string name) => Send(WorldHubNames.BlockCharacter, name);
+    public void UnblockCharacter(string name) => Send(WorldHubNames.UnblockCharacter, name);
+
+    /// <summary>Whether the player blocks this character (its chat lines are hidden).</summary>
+    public bool IsBlocked(string? name)
+        => name is not null && Friends?.Blocked.Any(b => string.Equals(b, name, StringComparison.OrdinalIgnoreCase)) == true;
 
     // ── Guilds (MP7) ──────────────────────────────────────────────────────────
 

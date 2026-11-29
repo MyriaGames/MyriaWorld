@@ -17,6 +17,9 @@ public enum ChatCommandKind
     LootMaster,  // Target, or null: everyone rolls their own loot again
     Shop,        // open the own shop here, or show it (MP6)
     Guild,       // Text: the /guild subcommand ("" opens the window), Target: its argument (MP7)
+    Friend,      // Text: "" (open the window), add, accept, remove; Target: the name (MP8)
+    Block,       // Target
+    Unblock,     // Target
     Help,
     Unknown,     // Text: the command as typed
     Incomplete,  // Text: the command, missing its name or message
@@ -33,7 +36,8 @@ public sealed record ChatCommand(ChatCommandKind Kind, string? Channel = null, s
 /// <c>/leader name</c>, <c>/lootmaster [name]</c>, <c>/trade name</c>, <c>/shop</c>, <c>/gu text</c> (guild chat),
 /// <c>/guild [create TAG name | invite name | rookie name | apply TAG [message] | accept | decline |
 /// leave | kick name | promote name | demote name | leader name | disband | buyhouse | foundbase |
-/// donate silver]</c>, <c>/help</c>. Long forms (<c>/party</c>, <c>/global</c>, <c>/say</c>,
+/// donate silver]</c>, <c>/friends</c>, <c>/friend [add | accept | remove] name</c>, <c>/block name</c>,
+/// <c>/unblock name</c>, <c>/help</c>. Long forms (<c>/party</c>, <c>/global</c>, <c>/say</c>,
 /// <c>/whisper</c>, <c>/tell</c>, <c>/reply</c>) work too. Character names have no spaces.
 /// </summary>
 public static class ChatCommands
@@ -55,6 +59,10 @@ public static class ChatCommands
             case "g" or "global":  return Message(ChatChannels.Global, rest, cmd);
             case "gu":             return Message(ChatChannels.Guild, rest, cmd);
             case "guild":          return Guild(rest);
+            case "friends":        return new(ChatCommandKind.Friend, Text: "");
+            case "friend":         return Friend(rest);
+            case "block":          return Named(ChatCommandKind.Block, rest, cmd);
+            case "unblock":        return Named(ChatCommandKind.Unblock, rest, cmd);
             case "r" or "reply":   return rest.Length == 0 ? Incomplete(cmd) : new(ChatCommandKind.Reply, Text: rest);
             case "w" or "whisper" or "tell":
             {
@@ -104,6 +112,18 @@ public static class ChatCommands
             return arg.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries).Length < 2
                 ? Incomplete("guild create") : new(ChatCommandKind.Guild, Target: arg, Text: sub);
         return new(ChatCommandKind.Unknown, Text: "/guild " + sub);
+    }
+
+    /// <summary><c>/friend</c> alone opens the window; <c>add</c>, <c>accept</c>, <c>remove</c>
+    /// (also <c>decline</c>) take a name.</summary>
+    private static ChatCommand Friend(string rest)
+    {
+        var parts = rest.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0) return new(ChatCommandKind.Friend, Text: "");
+        string sub = parts[0].ToLowerInvariant();
+        if (sub == "decline") sub = "remove";
+        if (sub is not ("add" or "accept" or "remove")) return new(ChatCommandKind.Unknown, Text: "/friend " + sub);
+        return parts.Length < 2 ? Incomplete("friend " + sub) : new(ChatCommandKind.Friend, Target: parts[1], Text: sub);
     }
 
     private static ChatCommand Message(string channel, string text, string cmd)

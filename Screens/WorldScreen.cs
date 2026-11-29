@@ -67,6 +67,8 @@ public class WorldScreen : Screen
     private readonly Myria.Mono.UI.TradeOverlay _tradeWindow = new();
     private readonly Myria.Mono.UI.ShopOverlay _shopWindow = new();
     private readonly Myria.Mono.UI.GuildOverlay _guildWindow = new();
+    private readonly Myria.Mono.UI.FriendsOverlay _friendsWindow = new();
+    private bool _friendsOpen;
     private bool _guildOpen;
     /// <summary>Guild invites already announced in chat (MP7).</summary>
     private readonly HashSet<int> _seenGuildInvites = new();
@@ -481,6 +483,7 @@ public class WorldScreen : Screen
             AnnounceGuildInvites();
             if (_remote.Trade is { } trade) { HandleTradeWindow(trade, ms, kb); _prevMouse = ms; _prevKb = kb; return; }
             if (_guildOpen && _remote.Guild is { } guild) { HandleGuildWindow(guild, ms, kb, gt); _prevMouse = ms; _prevKb = kb; return; }
+            if (_friendsOpen && _remote.Friends is { } friends) { HandleFriendsWindow(friends, ms, kb); _prevMouse = ms; _prevKb = kb; return; }
             // Shop windows too (MP6).
             if (_remote.ShopView is { } view) { HandleBrowseWindow(view, ms, kb); _prevMouse = ms; _prevKb = kb; return; }
             if (_ownShopOpen && _remote.MyShop is { } own) { HandleOwnShopWindow(own, ms, kb); _prevMouse = ms; _prevKb = kb; return; }
@@ -866,7 +869,7 @@ public class WorldScreen : Screen
 
     private bool AnyPanelOpen => _npcDialog != null || _showInventory || _showPause || _dialogueOverlay.IsOpen
                               || _worldMap.IsOpen || _fastTravel.IsOpen || _questLogOverlay.IsOpen
-                              || _remote?.Trade != null || _remote?.ShopView != null || (_guildOpen && _remote?.Guild != null) || (_ownShopOpen && _remote?.MyShop != null);
+                              || _remote?.Trade != null || _remote?.ShopView != null || (_guildOpen && _remote?.Guild != null) || (_friendsOpen && _remote?.Friends != null) || (_ownShopOpen && _remote?.MyShop != null);
 
     /// <summary>Enter opens the chat box and sends; Escape closes it. True while the game must not
     /// see the keyboard (typing, or the Enter/Escape that just closed the box is still held).</summary>
@@ -916,6 +919,17 @@ public class WorldScreen : Screen
             case ChatCommandKind.Trade:      _remote.ProposeTrade(cmd.Target!); break;
             case ChatCommandKind.LootMaster: _remote.SetLootMaster(cmd.Target); break;
             case ChatCommandKind.Guild:      RunGuildCommand(cmd); break;
+            case ChatCommandKind.Friend:
+                switch (cmd.Text)
+                {
+                    case "":       _friendsOpen = true; _friendsWindow.Reset(); break;
+                    case "add":    _remote.RequestFriend(cmd.Target!); break;
+                    case "accept": _remote.AcceptFriend(cmd.Target!); break;
+                    case "remove": _remote.RemoveFriend(cmd.Target!); break;
+                }
+                break;
+            case ChatCommandKind.Block:      _remote.BlockCharacter(cmd.Target!); break;
+            case ChatCommandKind.Unblock:    _remote.UnblockCharacter(cmd.Target!); break;
             case ChatCommandKind.Shop:
                 // MP6: opens a stall here if there's none yet; the window shows once the realm answers.
                 if (_remote.MyShop is null) { _remote.OpenShop(); _shopRequested = true; }
@@ -935,6 +949,8 @@ public class WorldScreen : Screen
     private void ShowChatLine(ChatLine line)
     {
         string from = line.From ?? "";
+        // MP8: lines from characters the player blocks aren't shown (the realm already stops whispers).
+        if (line.Channel != ChatChannels.System && line.To is null && _remote?.IsBlocked(line.From) == true) return;
         switch (line.Channel)
         {
             case ChatChannels.System:
@@ -944,6 +960,7 @@ public class WorldScreen : Screen
                     args[0] = L($"mono.trade.reason.{args[0]}");
                 ShopChatArgs(line.Code, args);
                 if (line.Code == ChatCodes.GuildRefused && args.Length > 0) args[0] = L($"mono.guild.reason.{args[0]}");
+                if (line.Code == ChatCodes.FriendRefused && args.Length > 0) args[0] = L($"mono.friends.reason.{args[0]}");
                 if (line.Code == ChatCodes.GuildRankChanged && args.Length > 1) args[1] = L($"mono.guild.rank.{args[1]}");
                 if (line.Code == ChatCodes.GuildApplications && args.Length > 0) args[0] = L($"mono.guild.apps_state.{args[0]}");
                 if (line.Code == ChatCodes.GuildHallAcquired && args.Length > 0) args[0] = L($"mono.guild.hall_type.{args[0]}");
@@ -1092,6 +1109,29 @@ public class WorldScreen : Screen
             case Myria.Mono.UI.TradeActionKind.ClearGold: remote.SetTradeGold(0); break;
             case Myria.Mono.UI.TradeActionKind.Ready:     remote.ReadyTrade(); break;
             case Myria.Mono.UI.TradeActionKind.Cancel:    remote.CancelTrade(); break;
+        }
+    }
+
+    // ── Friends (MP8, online only) ────────────────────────────────────────────
+
+    private void HandleFriendsWindow(FriendsInfo info, MouseState ms, KeyboardState kb)
+    {
+        var remote = _remote!;
+        if (kb.IsKeyDown(Keys.Escape) && !_prevKb.IsKeyDown(Keys.Escape)) { _friendsOpen = false; return; }
+        int wheel = ms.ScrollWheelValue - _prevMouse.ScrollWheelValue;
+        if (wheel != 0) _friendsWindow.Scroll(Math.Sign(wheel), _friendsWindow.Rows(info));
+
+        bool left = ms.LeftButton == ButtonState.Released && _prevMouse.LeftButton == ButtonState.Pressed;
+        if (!left) return;
+        var a = _friendsWindow.Click(ms.Position);
+        switch (a.Kind)
+        {
+            case Myria.Mono.UI.FriendActionKind.Tab:     _friendsWindow.ShowTab(a.Tab); break;
+            case Myria.Mono.UI.FriendActionKind.Accept:  remote.AcceptFriend(a.Name!); break;
+            case Myria.Mono.UI.FriendActionKind.Remove or Myria.Mono.UI.FriendActionKind.Decline
+                or Myria.Mono.UI.FriendActionKind.Withdraw: remote.RemoveFriend(a.Name!); break;
+            case Myria.Mono.UI.FriendActionKind.Unblock: remote.UnblockCharacter(a.Name!); break;
+            case Myria.Mono.UI.FriendActionKind.Close:   _friendsOpen = false; break;
         }
     }
 
@@ -2061,6 +2101,8 @@ public class WorldScreen : Screen
                 _tradeWindow.Draw(sb, _sw, _sh, openTrade, _player.Inventory.Items, Mouse.GetState().Position);
             else if (_guildOpen && _remote.Guild is { } guildInfo)
                 _guildWindow.Draw(sb, _sw, _sh, guildInfo, _player.Name, Mouse.GetState().Position);
+            else if (_friendsOpen && _remote.Friends is { } friendsInfo)
+                _friendsWindow.Draw(sb, _sw, _sh, friendsInfo, Mouse.GetState().Position);
             else if (_remote.ShopView is { } browsed)
                 _shopWindow.DrawBrowse(sb, _sw, _sh, browsed, _player.Money.Balance.BronzeTotal, Mouse.GetState().Position);
             else if (_ownShopOpen && _remote.MyShop is { } myShop)

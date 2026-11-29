@@ -65,6 +65,18 @@ public class ChatCommandsTests
     }
 
     [Fact]
+    public void FriendCommands()
+    {
+        Assert.Equal((ChatCommandKind.Friend, ""), ChatCommands.Parse("/friends") is var a ? (a.Kind, a.Text) : default);
+        Assert.Equal((ChatCommandKind.Friend, "add", "Brom"), ChatCommands.Parse("/friend add Brom") is var b ? (b.Kind, b.Text, b.Target) : default);
+        Assert.Equal(("remove", "Brom"), ChatCommands.Parse("/friend decline Brom") is var c ? (c.Text, c.Target) : default);
+        Assert.Equal((ChatCommandKind.Block, "Brom"), ChatCommands.Parse("/block Brom") is var d ? (d.Kind, d.Target) : default);
+        Assert.Equal((ChatCommandKind.Unblock, "Brom"), ChatCommands.Parse("/unblock Brom") is var e ? (e.Kind, e.Target) : default);
+        Assert.Equal(ChatCommandKind.Incomplete, ChatCommands.Parse("/friend add").Kind);
+        Assert.Equal(ChatCommandKind.Incomplete, ChatCommands.Parse("/block").Kind);
+    }
+
+    [Fact]
     public void GuildCommands_MissingParts_OrUnknown()
     {
         Assert.Equal(ChatCommandKind.Incomplete, ChatCommands.Parse("/guild create IRW").Kind);
