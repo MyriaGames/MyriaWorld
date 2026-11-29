@@ -84,6 +84,24 @@ public class ModelLoadingTests
     }
 
     [Fact]
+    public void EveryClipASpecNames_Exists_InTheSharedFilesOrTheModelsOwn()
+    {
+        var cfg = ModelConfig.Parse(System.IO.File.ReadAllText(File("models.json")));
+        var shared = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in cfg.Animations)
+            foreach (var name in AnimationClip.LoadAll(File(file.Split('/'))).Keys) shared.Add(name);
+        Assert.Contains("Melee_2H_Attack_Chop", shared);   // the combat files are loaded
+
+        var specs = cfg.Classes.Values.Concat(cfg.Monsters.Values).Append(cfg.ForClass(null)).Where(s => s.Clips != null);
+        foreach (var spec in specs)
+        {
+            var own = spec.Model.Contains('/') ? AnimationClip.LoadAll(CharacterFile(spec.Model)).Keys.ToHashSet() : [];
+            foreach (var (role, clip) in spec.Clips!)
+                Assert.True(shared.Contains(clip) || own.Contains(clip), $"{spec.Model} {role}: no clip {clip}");
+        }
+    }
+
+    [Fact]
     public void EveryModelNamedInModelsJson_ExistsAndLoads()
     {
         var cfg = ModelConfig.Parse(System.IO.File.ReadAllText(File("models.json")));

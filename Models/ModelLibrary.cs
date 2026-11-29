@@ -6,7 +6,10 @@ using Microsoft.Xna.Framework.Graphics;
 namespace Myria.Mono.Models;
 
 /// <summary>What an entity looks like: a character model, what it holds, its size and colour.</summary>
-public sealed record AvatarSpec(string Model, string? Right = null, string? Left = null, float Scale = 1f, string? Tint = null)
+/// <param name="Clips">Per role (attack, cast, idle, walk, death…) a clip name that beats models.json's
+/// general list for this figure: a Barbarian swings two-handed, an Archer draws a bow.</param>
+public sealed record AvatarSpec(string Model, string? Right = null, string? Left = null, float Scale = 1f, string? Tint = null,
+                                Dictionary<string, string>? Clips = null)
 {
     public Color TintColor => Tint is { Length: 6 } hex && int.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out int rgb)
         ? new Color((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF) : Color.White;
@@ -29,6 +32,8 @@ public sealed class SceneryConfig
     public float BuildingWidth { get; init; } = 11f;
     public float Facing { get; init; }
     public int HousesPerTownFace { get; init; }
+    /// <summary>Props of kind "dungeon" scattered over each cave/dungeon face.</summary>
+    public int DungeonPropsPerFace { get; init; }
 }
 
 /// <summary>Data/models/models.json: which model players (by class), NPCs and monsters use.</summary>
@@ -118,10 +123,17 @@ public sealed class ModelLibrary
     /// <summary>The shared clip for a role (models.json "clips"), or null.</summary>
     public AnimationClip? Clip(string role) => Clip(role, null);
 
-    /// <summary>The clip for a role: the first of its candidate names among <paramref name="own"/>
-    /// (the model's own animations), else among the shared clips.</summary>
-    public AnimationClip? Clip(string role, IReadOnlyDictionary<string, AnimationClip>? own)
+    /// <summary>The clip for a role: the figure's own choice (<paramref name="overrides"/>), else the
+    /// first of the role's candidate names among <paramref name="own"/> (the model's own animations),
+    /// else among the shared clips.</summary>
+    public AnimationClip? Clip(string role, IReadOnlyDictionary<string, AnimationClip>? own,
+                               IReadOnlyDictionary<string, string>? overrides = null)
     {
+        if (overrides != null && overrides.TryGetValue(role, out var pick))
+        {
+            if (own != null && own.TryGetValue(pick, out var mine)) return mine;
+            if (_clips.TryGetValue(pick, out var shared)) return shared;
+        }
         if (!Config.Clips.TryGetValue(role, out var names)) return null;
         if (own != null) foreach (var n in names) if (own.TryGetValue(n, out var c)) return c;
         foreach (var n in names) if (_clips.TryGetValue(n, out var c)) return c;
@@ -131,7 +143,7 @@ public sealed class ModelLibrary
     public Avatar? Create(AvatarSpec? spec)
     {
         if (spec is null || Character(spec.Model) is not { } model) return null;
-        return new Avatar(this, model, OwnClips(spec.Model), Prop(spec.Right), Prop(spec.Left),
+        return new Avatar(this, model, OwnClips(spec.Model), spec.Clips, Prop(spec.Right), Prop(spec.Left),
                           Config.Height * spec.Scale / model.Height, spec.TintColor);
     }
 
@@ -208,6 +220,7 @@ public sealed class Avatar
 {
     private readonly ModelLibrary _lib;
     private readonly IReadOnlyDictionary<string, AnimationClip> _own;
+    private readonly IReadOnlyDictionary<string, string>? _overrides;
     private readonly Animator _anim;
     private readonly (StaticModel Model, VertexPositionColorTexture[] Verts)? _right, _left;
     private readonly float _scale;
@@ -220,14 +233,15 @@ public sealed class Avatar
     public const float RunSpeed = 3.2f;
 
     internal Avatar(ModelLibrary lib, SkinnedModel model, IReadOnlyDictionary<string, AnimationClip> ownClips,
+                    IReadOnlyDictionary<string, string>? overrides,
                     (StaticModel, VertexPositionColorTexture[])? right, (StaticModel, VertexPositionColorTexture[])? left,
                     float scale, Color tint)
     {
-        _lib = lib; _own = ownClips; _anim = new Animator(model); _right = right; _left = left; _scale = scale; _tint = tint;
+        _lib = lib; _own = ownClips; _overrides = overrides; _anim = new Animator(model); _right = right; _left = left; _scale = scale; _tint = tint;
         _anim.Play(Clip("idle"), fade: 0f, startAt: Random.Shared.NextSingle() * 1.5f);
     }
 
-    private AnimationClip? Clip(string role) => _lib.Clip(role, _own);
+    private AnimationClip? Clip(string role) => _lib.Clip(role, _own, _overrides);
 
     /// <summary>Height of the figure in the world.</summary>
     public float Height => _anim.Model.Height * _scale;

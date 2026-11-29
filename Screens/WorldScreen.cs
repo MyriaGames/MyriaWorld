@@ -333,6 +333,7 @@ public class WorldScreen : Screen
                 .Concat(_waypoints.Select(w => new Vector2(w.Position.X, w.Position.Z)))
                 .Concat(_buildings.Select(b => new Vector2(b.CenterX, b.CenterZ))).ToList();
             _scenery.PlaceTownHouses(_navMesh, _heights, clear);
+            _scenery.PlaceDungeonDressing(_navMesh, _heights, clear);
             _scenery.Batch.Build(gd);
         }
         ComputeSkillBarBounds();

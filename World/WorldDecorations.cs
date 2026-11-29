@@ -313,6 +313,7 @@ public sealed class WorldDecorations : IDisposable
     {
         if (!TryGroundY(pos.X, pos.Z, out float gy)) return;
         pos = new Vector3(pos.X, gy, pos.Z);
+        if (_scenery?.Place("pillar", pos, h / 4.5f) == true) return;
 
         // Shaft
         MeshBuilder.AddBox(v, i,

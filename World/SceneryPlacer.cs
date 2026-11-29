@@ -125,6 +125,40 @@ public sealed class SceneryPlacer
         }
     }
 
+    /// <summary>Rubble, barrels, crates, torches… over every cave and dungeon face, clear of
+    /// <paramref name="keepClear"/> (NPCs, shrines) and of each other.</summary>
+    public void PlaceDungeonDressing(NavMesh mesh, float[] heights, IReadOnlyList<Vector2> keepClear)
+    {
+        if (_cfg.DungeonPropsPerFace <= 0) return;
+        var placed = new List<Vector2>(keepClear);
+        for (int fi = 0; fi < mesh.Faces.Length; fi++)
+        {
+            var face = mesh.Faces[fi];
+            if (face.Terrain is not ("cave" or "dungeon")) continue;
+            float minX = float.MaxValue, maxX = float.MinValue, minZ = float.MaxValue, maxZ = float.MinValue;
+            foreach (int vi in face.VertexIndices)
+            {
+                var v = mesh.Vertices[vi];
+                minX = Math.Min(minX, v.X); maxX = Math.Max(maxX, v.X); minZ = Math.Min(minZ, v.Y); maxZ = Math.Max(maxZ, v.Y);
+            }
+            const float pad = 3f;
+            minX += pad; maxX -= pad; minZ += pad; maxZ -= pad;
+            if (minX >= maxX || minZ >= maxZ) continue;
+            var rng = new Random(fi * 6151 + 77);
+            int count = 0;
+            for (int tries = 0; tries < 40 && count < _cfg.DungeonPropsPerFace; tries++)
+            {
+                var p = new Vector2(minX + rng.NextSingle() * (maxX - minX), minZ + rng.NextSingle() * (maxZ - minZ));
+                if (mesh.FindFaceIndex(new System.Numerics.Vector2(p.X, p.Y)) != fi) continue;
+                if (placed.Any(q => Vector2.DistanceSquared(p, q) < 25f)) continue;
+                float y = TerrainHeights.GetHeight(heights, mesh, fi, p.X, p.Y);
+                if (!Place("dungeon", new Vector3(p.X, y, p.Y))) return;
+                placed.Add(p);
+                count++;
+            }
+        }
+    }
+
     private void AddBuilding(NavMesh mesh, float[] heights, StaticModel model, Vector2 spot, float scale, Vector2 away)
     {
         int face = mesh.FindFaceIndex(new System.Numerics.Vector2(spot.X, spot.Y));
