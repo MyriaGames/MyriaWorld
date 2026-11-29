@@ -70,6 +70,26 @@ public class LocalSaveServiceListTests
     }
 
     [Fact]
+    public void ALeftoverTempFile_FromAnInterruptedSave_IsNotACharacter()
+    {
+        // Saves are written atomically (AtomicFile: temp file, then one move); a crash between the
+        // two can leave "local-X.json.<guid>.tmp" behind, which must not show up in the list.
+        Directory.CreateDirectory(SaveDir);
+        var tmp = Path.Combine(SaveDir, $"local-list-tmp-test.json.{Guid.NewGuid():N}.tmp");
+        File.WriteAllText(tmp, """{ "Name": "TempGhost", "Race": "Human", "Class": "Warrior", "Level": 1 }""");
+        try { Assert.DoesNotContain(LocalSaveService.List(), s => s.Name == "TempGhost"); }
+        finally { File.Delete(tmp); }
+    }
+
+    [Fact]
+    public void Settings_AreWrittenWholeOrNotAtAll_LeavingNoTempFiles()
+    {
+        SettingsService.Save();
+        Assert.Empty(Directory.GetFiles("Data", "settings.json.*.tmp"));
+        Assert.True(File.Exists(Path.Combine("Data", "settings.json")));
+    }
+
+    [Fact]
     public void OmitsASaveWithNoName()
     {
         var path = WriteSave("local-list-noname-test",

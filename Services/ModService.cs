@@ -34,7 +34,7 @@ public static class ModService
         var manifest = (File.Exists(path) ? JsonNode.Parse(File.ReadAllText(path)) as JsonObject : null) ?? new JsonObject();
         string key = manifest.Select(p => p.Key).FirstOrDefault(k => string.Equals(k, "enabled", StringComparison.OrdinalIgnoreCase)) ?? "enabled";
         manifest[key] = enabled;
-        File.WriteAllText(path, manifest.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        Myria.Lib.Core.Utils.AtomicFile.WriteAllText(path, manifest.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         ModLoader.Load(Path.GetDirectoryName(mod.Directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)) ?? ModsDirectory);
     }
 

@@ -22,7 +22,7 @@ public static class WorldProgressService
                             (float X, float Z)? position = null)
     {
         Directory.CreateDirectory(Path.Combine("Data", "saves"));
-        File.WriteAllText(PathFor(name), JsonSerializer.Serialize(
+        Myria.Lib.Core.Utils.AtomicFile.WriteAllText(PathFor(name), JsonSerializer.Serialize(
             new Progress(discoveredWaypointRooms.Distinct().ToList(), visitedFaces.Distinct().ToList(),
                          position?.X, position?.Z)));
     }

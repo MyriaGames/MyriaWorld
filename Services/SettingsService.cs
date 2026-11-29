@@ -32,7 +32,7 @@ public static class SettingsService
     public static void Save()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
-        File.WriteAllText(SettingsPath, JsonSerializer.Serialize(Current, _opts));
+        Myria.Lib.Core.Utils.AtomicFile.WriteAllText(SettingsPath, JsonSerializer.Serialize(Current, _opts));
     }
 
     // ── Apply to the display ──────────────────────────────────────────────────

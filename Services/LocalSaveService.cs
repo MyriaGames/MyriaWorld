@@ -63,7 +63,7 @@ public static class LocalSaveService
             Converters             = { new ItemConverter(), new MoneyConverter() },
         };
         Directory.CreateDirectory(SaveDir);
-        File.WriteAllText(FilePath(character.Name), JsonSerializer.Serialize(character, opts));
+        Myria.Lib.Core.Utils.AtomicFile.WriteAllText(FilePath(character.Name), JsonSerializer.Serialize(character, opts));
     }
 
     // ── Load (call after WorldDataService.Load()) ─────────────────────────────

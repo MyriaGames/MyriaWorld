@@ -52,7 +52,7 @@ public static class SaveService
             CompletedQuestIds:          player.CompletedQuests.Select(q => q.Id).ToList(),
             DiscoveredWaypointRoomIds:  discoveredWaypointRoomIds.ToList());
 
-        File.WriteAllText(SavePath, JsonSerializer.Serialize(data, Opts));
+        Myria.Lib.Core.Utils.AtomicFile.WriteAllText(SavePath, JsonSerializer.Serialize(data, Opts));
     }
 
     // ── Load ─────────────────────────────────────────────────────────────────
