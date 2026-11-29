@@ -41,6 +41,15 @@ Which sound and track plays when: `Data/audio/audio.json`.
 | [NLayer](https://github.com/naudio/NLayer) (MP3 decoding) | MIT |
 | Microsoft.AspNetCore.SignalR.Client | MIT |
 
+## Painted art (shared with Myria.Wpf)
+
+| Asset | Author | Licence | Where |
+|---|---|---|---|
+| Painterly Spell Icons, parts 1-4 (skill icons) | **J. W. Bjerk (eleazzaar)**, [www.jwbjerk.com/art](http://www.jwbjerk.com/art), found on [OpenGameArt](https://opengameart.org) | **CC-BY 3.0** ([licence](https://creativecommons.org/licenses/by/3.0/)), attribution required. The artist also offers GPL 2.0/3.0 and CC-BY-SA 3.0; Myria uses CC-BY 3.0 | `Data/art/skills` (scaled from 256x256 to 128x128, renamed after the skills) |
+| Fantasy RPG Icons (gear and potion icons) | Drummyfish, [OpenGameArt](https://opengameart.org/content/fantasy-rpg-icons-0) | CC0 1.0 | `Data/art/items` (renamed) |
+| RPG Fantasy icons - portraits, monsters, heroes, vampires (monster portraits) | Pan długa ryba, [OpenGameArt](https://opengameart.org/content/rpg-fantasy-icons-portraits-monsters-heroes-vampires) | CC0 1.0 | `Data/art/portraits` (renamed after monster ids) |
+
 ## Item icons
 
-`Data/icons/items` are rendered from Myria.Wpf's own vector icons (`Assets/Icons.xaml`) by `Tools/IconRenderer`.
+`Data/icons/items` are rendered from Myria.Wpf's own vector icons (`Assets/Icons.xaml`) by `Tools/IconRenderer`; items
+with a painted icon (above) use that one instead.

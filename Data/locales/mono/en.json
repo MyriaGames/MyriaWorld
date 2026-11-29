@@ -110,6 +110,8 @@
   "mono.world.tracker_return": "  Return to quest giver",
   "mono.world.tracker_return_ready": "  >> Return to quest giver!",
   "mono.world.target_label": "TARGET",
+  "mono.world.skill_mana": "{0} mana",
+  "mono.world.skill_no_mana": "Not enough mana",
   "mono.world.you_died": "You Died",
   "mono.world.respawning_in": "Respawning in {0}s   -   R to respawn now",
   "mono.world.respawning": "Respawning...",

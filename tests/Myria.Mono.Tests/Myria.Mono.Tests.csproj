@@ -45,6 +45,9 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <!-- The shipped 3D models, so the loader and the model list are tested against the real files. -->
+    <Content Include="..\..\Data\art\**\*" LinkBase="Data\art\">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <Content Include="..\..\Data\audio\**\*" LinkBase="Data\audio\">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>

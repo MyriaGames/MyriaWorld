@@ -110,6 +110,8 @@
   "mono.world.tracker_return": "  Zum Questgeber zurückkehren",
   "mono.world.tracker_return_ready": "  >> Zum Questgeber zurückkehren!",
   "mono.world.target_label": "ZIEL",
+  "mono.world.skill_mana": "{0} Mana",
+  "mono.world.skill_no_mana": "Nicht genug Mana",
   "mono.world.you_died": "Du bist gestorben",
   "mono.world.respawning_in": "Wiederbelebung in {0}s   -   R zum sofortigen Wiederbeleben",
   "mono.world.respawning": "Wiederbelebung...",

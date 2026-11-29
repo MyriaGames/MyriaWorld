@@ -75,6 +75,14 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <!-- Item icons, rendered from Myria.Wpf's Assets/Icons.xaml by Tools/IconRenderer (the WPF icons). -->
+    <!-- The credits ship with the game: the skill icons are CC-BY (attribution required). -->
+    <Content Include="CREDITS.md">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <!-- Painted art shared with Myria.Wpf (skill icons, gear icons, monster portraits; CREDITS.md). -->
+    <Content Include="Data\art\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     <Content Include="Data\icons\**\*.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>

@@ -2455,16 +2455,27 @@ public class WorldScreen : Screen
         // ── Target panel (top centre), and below it who the monster is after ──
         if (_target != null)
         {
-            const int panelW = 260, panelH = 58;
+            // The painted portrait (shared with Wpf) on the left, if this monster has one.
+            var portrait = GameArt.MonsterPortrait(_target.Data.Id);
+            const int panelH = 58, portraitSz = panelH - 8;
+            int panelW = portrait != null ? 260 + portraitSz + 6 : 260;
             int px = (_sw - panelW) / 2, py = 14;
+            int tx = portrait != null ? px + portraitSz + 10 : px;   // where name and bar start
+            int textW = panelW - (tx - px);
             Gfx.Rect(sb, px, py, panelW, panelH, Theme.PanelBg);
             Gfx.Border(sb, new Rectangle(px, py, panelW, panelH),
                 _target.IsAlive ? Theme.Gold * 0.7f : Theme.Gold * 0.3f);
-            Gfx.Text(sb, Assets.FontNormal, _target.Data.Name, new Vector2(px + 10, py + 8),
+            if (portrait != null)
+            {
+                var pr = new Rectangle(px + 4, py + 4, portraitSz, portraitSz);
+                sb.Draw(portrait, pr, _target.IsAlive ? Color.White : Color.Gray * 0.6f);
+                Gfx.Border(sb, pr, Theme.Gold * 0.5f);
+            }
+            Gfx.Text(sb, Assets.FontNormal, _target.Data.Name, new Vector2(tx + 10, py + 8),
                 _target.IsAlive ? Theme.Foreground : Theme.ForegroundDim);
             if (_target.IsAlive)
             {
-                DrawBar(sb, px + 10, py + 36, panelW - 20, 10,
+                DrawBar(sb, tx + 10, py + 36, textW - 20, 10,
                     _target.Data.CurrentHealth, _target.Data.MaxHealth,
                     new Color(180, 60, 60), "HP");
             }
@@ -2473,7 +2484,7 @@ public class WorldScreen : Screen
                 string rt = LF("mono.world.respawn_timer", (int)Math.Ceiling(_target.RespawnTimeRemaining));
                 var rtSz = Assets.FontSmall.MeasureString(rt);
                 Gfx.Text(sb, Assets.FontSmall, rt,
-                    new Vector2(px + (panelW - rtSz.X) / 2f, py + 34),
+                    new Vector2(tx + (textW - rtSz.X) / 2f, py + 34),
                     new Color(140, 140, 220));
             }
 
@@ -2647,6 +2658,7 @@ public class WorldScreen : Screen
 
         int barX = (_sw - (count * (slotSz + gap) - gap)) / 2;
         int barY = _sh - slotSz - 38;
+        (Skill Skill, Rectangle Slot, bool HasTarget, bool HasMana)? hovered = null;
 
         for (int i = 0; i < count; i++)
         {
@@ -2657,26 +2669,39 @@ public class WorldScreen : Screen
             bool onCd     = _cooldowns.ContainsKey(skill.Id);
             bool usable   = hasMana && hasTarget && !onCd;
 
-            // Slot background
+            var slot = new Rectangle(sx, barY, slotSz, slotSz);
+
+            // Slot background, then the painted skill icon (shared with Wpf) or the name
             Color bg = usable ? Theme.PanelDark : new Color(18, 14, 22, 210);
             Gfx.Rect(sb, sx, barY, slotSz, slotSz, bg);
-            Gfx.Border(sb, new Rectangle(sx, barY, slotSz, slotSz),
-                usable ? Theme.Gold * 0.75f : Theme.Gold * 0.25f);
+            var icon = GameArt.SkillIcon(skill.Id);
+            if (icon != null)
+                sb.Draw(icon, new Rectangle(sx + 2, barY + 2, slotSz - 4, slotSz - 4), onCd ? Color.Gray * 0.6f : Color.White);
+            else
+            {
+                string name = skill.Name.Length > 9 ? skill.Name[..9] : skill.Name;
+                var    nSz  = Assets.FontSmall.MeasureString(name);
+                Gfx.Text(sb, Assets.FontSmall, name,
+                    new Vector2(sx + (slotSz - nSz.X) / 2f, barY + 22),
+                    usable ? Theme.Foreground : Theme.ForegroundDim);
+            }
+            // Why it can't be used, as a tint: red = no target, blue = not enough mana
+            if (!hasTarget)      Gfx.Rect(sb, sx, barY, slotSz, slotSz, new Color(120, 20, 10, 45));
+            else if (!hasMana)   Gfx.Rect(sb, sx, barY, slotSz, slotSz, new Color(10, 20, 120, 110));
+            Gfx.Border(sb, slot, !hasTarget ? new Color(200, 80, 50) : usable ? Theme.Gold * 0.75f : Theme.Gold * 0.25f);
 
-            // Hotkey number
-            Gfx.Text(sb, Assets.FontSmall, $"{i + 1}",
-                new Vector2(sx + 4, barY + 3), Theme.ForegroundDim);
+            // Hotkey number (top-left) and mana cost (bottom-left), on small dark backs
+            string key = $"{i + 1}";
+            var kSz = Assets.FontSmall.MeasureString(key);
+            Gfx.Rect(sb, sx + 2, barY + 2, (int)kSz.X + 6, (int)kSz.Y, new Color(0, 0, 0, 150));
+            Gfx.Text(sb, Assets.FontSmall, key, new Vector2(sx + 5, barY + 2), Theme.Foreground);
+            string mp = $"{skill.ManaCost}";
+            var mSz = Assets.FontSmall.MeasureString(mp);
+            Gfx.Rect(sb, sx + 2, barY + slotSz - (int)mSz.Y - 2, (int)mSz.X + 6, (int)mSz.Y, new Color(0, 0, 0, 150));
+            Gfx.Text(sb, Assets.FontSmall, mp, new Vector2(sx + 5, barY + slotSz - mSz.Y - 2),
+                     hasMana ? new Color(120, 170, 255) : new Color(230, 100, 90));
 
-            // Skill name (truncate to fit)
-            string name = skill.Name.Length > 9 ? skill.Name[..9] : skill.Name;
-            var    nSz  = Assets.FontSmall.MeasureString(name);
-            Gfx.Text(sb, Assets.FontSmall, name,
-                new Vector2(sx + (slotSz - nSz.X) / 2f, barY + 22),
-                usable ? Theme.Foreground : Theme.ForegroundDim);
-
-            // Mana cost (bottom-left)
-            Gfx.Text(sb, Assets.FontSmall, $"{skill.ManaCost}mp",
-                new Vector2(sx + 4, barY + slotSz - 16), new Color(60, 110, 200));
+            if (slot.Contains(Mouse.GetState().Position)) hovered = (skill, slot, hasTarget, hasMana);
 
             // Cooldown overlay
             if (onCd && _cooldowns.TryGetValue(skill.Id, out float cd))
@@ -2690,14 +2715,23 @@ public class WorldScreen : Screen
                     Theme.Gold);
             }
 
-            // "NO TARGET" label when single-enemy skill has no target
-            if (!hasTarget)
-            {
-                var noSz = Assets.FontSmall.MeasureString(L("mono.world.target_label"));
-                Gfx.Text(sb, Assets.FontSmall, L("mono.world.target_label"),
-                    new Vector2(sx + (slotSz - noSz.X) / 2f, barY + slotSz - 28),
-                    new Color(200, 80, 50));
-            }
+        }
+
+        // Hover: the skill's name, cost and why it can't be used right now
+        if (hovered is { } h)
+        {
+            var lines = new List<(string Text, Color Color)> { (Assets.SafeString(h.Skill.Name), Theme.GoldSoft),
+                                                               (LF("mono.world.skill_mana", h.Skill.ManaCost), new Color(120, 170, 255)) };
+            if (!h.HasTarget) lines.Add((L("mono.world.target_label"), new Color(220, 100, 70)));
+            else if (!h.HasMana) lines.Add((L("mono.world.skill_no_mana"), new Color(220, 100, 70)));
+            float w = lines.Max(l => Assets.FontSmall.MeasureString(l.Text).X) + 16;
+            int lh = (int)Assets.FontSmall.LineSpacing;
+            var box = new Rectangle((int)(h.Slot.Center.X - w / 2f), h.Slot.Y - lines.Count * lh - 14, (int)w, lines.Count * lh + 8);
+            box.X = Math.Clamp(box.X, 4, _sw - box.Width - 4);
+            Gfx.Rect(sb, box, Theme.PanelBg);
+            Gfx.Border(sb, box, Theme.Gold * 0.7f);
+            for (int l = 0; l < lines.Count; l++)
+                Gfx.Text(sb, Assets.FontSmall, lines[l].Text, new Vector2(box.X + 8, box.Y + 4 + l * lh), lines[l].Color);
         }
     }
 
