@@ -577,6 +577,62 @@ public class WorldSimTests
         Assert.Equal(0, stranger.Character.Experience);
     }
 
+    /// <summary>A and B in party 7 with A as loot master, beside a monster that drops one ore.</summary>
+    private (WorldSim Sim, SimPlayer A, SimPlayer B, SimMonster M) LootParty()
+    {
+        var (sim, a, b, m) = Duo();
+        foreach (int id in new[] { 1, 2 }) { sim.SetParty(id, 7); sim.SetLootMaster(id, 1); }
+        m.Data.LootTable = [new MaterialItem { Id = "ore", Name = "Ore" }];
+        m.Data.CurrentHealth = 1;
+        return (sim, a, b, m);
+    }
+
+    private static int Ore(SimPlayer p) => p.Character.Inventory.Items.Where(i => i.Id == "ore").Sum(i => i.StackSize);
+
+    [Fact]
+    public void ALootMaster_GetsThePartysRolls_WhenItFoughtToo()
+    {
+        var (sim, a, b, m) = LootParty();
+        sim.SetTarget(2, m);
+        sim.StartAutoAttack(2);                                      // B kills it; A stands by, in the party
+        var events = TickFor(sim, 5f);
+
+        Assert.Equal(2, Ore(a));                                     // its own roll and B's
+        Assert.Equal(0, Ore(b));
+        var bKill = events.OfType<MonsterKilledEvent>().Single(e => e.PlayerId == 2);
+        Assert.Equal("A", bKill.Reward.LootRecipient);
+        Assert.Equal(m.Data.Exp, bKill.Reward.Xp);                   // XP stays B's
+        var toA = Assert.Single(events.OfType<PartyLootEvent>());
+        Assert.Equal((1, "B"), (toA.PlayerId, toA.From));
+        Assert.Equal(new LootLine("Ore", 1), Assert.Single(toA.Loot));
+    }
+
+    [Fact]
+    public void ALootMaster_WhoIsntThere_OrIsDead_DoesntTakeTheLoot()
+    {
+        var (sim, a, b, m) = LootParty();
+        sim.Teleport(1, new Vector2(150, 50));                       // another face: not in the fight
+        sim.SetTarget(2, m);
+        sim.StartAutoAttack(2);
+        TickFor(sim, 5f);
+        Assert.Equal((0, 1), (Ore(a), Ore(b)));
+
+        var (sim2, a2, b2, m2) = LootParty();
+        a2.IsDead = true;
+        sim2.SetTarget(2, m2);
+        sim2.StartAutoAttack(2);
+        TickFor(sim2, 5f);
+        Assert.Equal((0, 1), (Ore(a2), Ore(b2)));
+    }
+
+    [Fact]
+    public void LeavingTheParty_ClearsTheLootMaster()
+    {
+        var (sim, _, b, _) = LootParty();
+        sim.SetParty(2, null);
+        Assert.Null(b.LootMasterId);
+    }
+
     [Fact]
     public void AGroupHeal_ReachesPartyMembersNearby_NotStrangersOrFarOnes()
     {

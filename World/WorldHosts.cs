@@ -195,6 +195,8 @@ public sealed class RemoteWorldHost : IWorldHost
     public void InviteToParty(string name) => Send(WorldHubNames.InviteToParty, name);
     public void KickFromParty(string name) => Send(WorldHubNames.KickFromParty, name);
     public void MakePartyLeader(string name) => Send(WorldHubNames.TransferPartyLeader, name);
+    /// <summary>The leader names the loot master, or with null goes back to own rolls.</summary>
+    public void SetLootMaster(string? name) => SendMany(WorldHubNames.SetLootMaster, name);
     public void LeaveParty() => Send(WorldHubNames.LeaveParty);
 
     public void AnswerInvite(bool accept)

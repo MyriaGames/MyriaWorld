@@ -879,6 +879,7 @@ public class WorldScreen : Screen
             case ChatCommandKind.Kick:       _remote.KickFromParty(cmd.Target!); break;
             case ChatCommandKind.MakeLeader: _remote.MakePartyLeader(cmd.Target!); break;
             case ChatCommandKind.Trade:      _remote.ProposeTrade(cmd.Target!); break;
+            case ChatCommandKind.LootMaster: _remote.SetLootMaster(cmd.Target); break;
             case ChatCommandKind.Help:
                 foreach (var help in L("mono.chat.help").Split('|')) _chat.Add(help, ChatSystemColor);
                 break;
@@ -934,12 +935,18 @@ public class WorldScreen : Screen
         int x = 14, y = 128;
         Gfx.Text(sb, font, L("mono.party.title"), new Vector2(x, y), Theme.GoldSoft);
         y += 18;
+        if (string.Equals(party.LootMaster, _player.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            Gfx.Text(sb, font, L("mono.party.you_loot_master"), new Vector2(x, y), new Color(220, 185, 60));
+            y += 16;
+        }
         foreach (var m in party.Members)
         {
             if (string.Equals(m.Name, _player.Name, StringComparison.OrdinalIgnoreCase)) continue;
             float a = m.Near ? 1f : 0.5f;
             string star = string.Equals(m.Name, party.Leader, StringComparison.OrdinalIgnoreCase) ? "* " : "";
-            Gfx.Text(sb, font, Assets.SafeString(LF("mono.world.player_label", star + m.Name, m.Level)),
+            string loot = string.Equals(m.Name, party.LootMaster, StringComparison.OrdinalIgnoreCase) ? " " + L("mono.party.loot_tag") : "";
+            Gfx.Text(sb, font, Assets.SafeString(LF("mono.world.player_label", star + m.Name, m.Level) + loot),
                      new Vector2(x, y), (m.Dead ? Theme.Error : new Color(120, 180, 255)) * a);
             y += 16;
             float frac = m.MaxHp > 0 ? Math.Clamp(m.Hp / (float)m.MaxHp, 0f, 1f) : 0f;
@@ -1100,6 +1107,12 @@ public class WorldScreen : Screen
                     break;
                 case RemoteKillEvent rk:
                     PresentKill(rk.Summary);
+                    break;
+                case PartyLootEvent pl:
+                    // MP5: you're the loot master; a party member's roll came to you.
+                    if (pl.Loot.Count > 0)
+                        AddFloatText(LF("mono.world.party_loot", LootText(pl.Loot), pl.From), new Color(170, 210, 120));
+                    if (pl.Dropped > 0) AddFloatText(L("mono.world.loot_dropped"), Theme.Error);
                     break;
                 case WaypointDiscoveredEvent wd:
                     ShowQuestMsg(LF("mono.world.waypoint_discovered", wd.Waypoint.Name), new Color(100, 180, 255));
@@ -1390,12 +1403,22 @@ public class WorldScreen : Screen
         foreach (var quest in kill.QuestNames)
             AddFloatText(LF("mono.world.quest_complete", WorldDataService.Localize(quest)), Theme.GoldSoft);
 
+        if (kill.LootRecipient is { } master)
+        {
+            // MP5: the party's loot master got this roll.
+            if (kill.Loot.Count + kill.DroppedCount > 0)
+                AddFloatText(LF("mono.world.loot_to_master", master), new Color(120, 180, 255));
+            return;
+        }
         if (kill.Loot.Count > 0)
-            AddFloatText(string.Join(", ", kill.Loot.Select(l => l.Count > 1 ? $"+{l.Count} {l.Name}" : $"+{l.Name}")),
-                         new Color(170, 210, 120));
+            AddFloatText(LootText(kill.Loot), new Color(170, 210, 120));
         if (kill.DroppedCount > 0)
             AddFloatText(L("mono.world.loot_dropped"), Theme.Error);
     }
+
+    private static string LootText(IEnumerable<LootLine> loot)
+        => string.Join(", ", loot.Select(l => l.Count > 1 ? $"+{l.Count} {WorldDataService.GetItemName(l.Name)}"
+                                                          : $"+{WorldDataService.GetItemName(l.Name)}"));
 
     /// <summary>Interact near your loot: the sim (the realm online) picks up what fits.</summary>
     private void TryPickupNearbyLoot()
@@ -1405,7 +1428,10 @@ public class WorldScreen : Screen
             if (!r.Nearby) { ShowInfo(L("mono.world.nothing_nearby"), Theme.ForegroundDim); return; }
             if (r.PickedUp.Count > 0) AudioService.Play(Sfx.PickUp, 0.6f);
             foreach (var line in r.PickedUp)
-                ShowInfo(line.Count > 1 ? $"+ {line.Count} {line.Name}" : $"+ {line.Name}", new Color(180, 220, 120));
+            {
+                string name = WorldDataService.GetItemName(line.Name);
+                ShowInfo(line.Count > 1 ? $"+ {line.Count} {name}" : $"+ {name}", new Color(180, 220, 120));
+            }
             if (r.Full) ShowInfo(L("mono.world.inventory_full"), Theme.Error);
         });
     }

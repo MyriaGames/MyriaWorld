@@ -14,6 +14,7 @@ public enum ChatCommandKind
     Kick,        // Target
     MakeLeader,  // Target
     Trade,       // Target (MP5)
+    LootMaster,  // Target, or null: everyone rolls their own loot again
     Help,
     Unknown,     // Text: the command as typed
     Incomplete,  // Text: the command, missing its name or message
@@ -27,7 +28,7 @@ public sealed record ChatCommand(ChatCommandKind Kind, string? Channel = null, s
 /// channel or manage the party:
 /// <c>/p</c> party, <c>/g</c> global, <c>/s</c> say, <c>/w name text</c> whisper, <c>/r text</c> reply,
 /// <c>/invite name</c>, <c>/accept</c>, <c>/decline</c>, <c>/leave</c>, <c>/kick name</c>,
-/// <c>/leader name</c>, <c>/trade name</c>, <c>/help</c>. Long forms (<c>/party</c>, <c>/global</c>, <c>/say</c>,
+/// <c>/leader name</c>, <c>/lootmaster [name]</c>, <c>/trade name</c>, <c>/help</c>. Long forms (<c>/party</c>, <c>/global</c>, <c>/say</c>,
 /// <c>/whisper</c>, <c>/tell</c>, <c>/reply</c>) work too. Character names have no spaces.
 /// </summary>
 public static class ChatCommands
@@ -60,6 +61,8 @@ public static class ChatCommands
             case "kick":   return Named(ChatCommandKind.Kick, rest, cmd);
             case "leader": return Named(ChatCommandKind.MakeLeader, rest, cmd);
             case "trade":  return Named(ChatCommandKind.Trade, rest, cmd);
+            case "lootmaster" or "loot":
+                return new(ChatCommandKind.LootMaster, Target: rest.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault());
             case "accept":  return new(ChatCommandKind.Accept);
             case "decline": return new(ChatCommandKind.Decline);
             case "leave":   return new(ChatCommandKind.LeaveParty);
