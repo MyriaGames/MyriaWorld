@@ -62,7 +62,8 @@ public class Game1 : Game
         _spriteBatch = new SpriteBatch(GraphicsDevice);
         Assets.Load(GraphicsDevice, Content);
         AudioService.Init();
-        _screenManager.NavigateReplace(new MainMenuScreen());
+        // FG7: a release build first checks for a newer client; the update screen then opens the menu.
+        _screenManager.NavigateReplace(Myria.Mono.Services.Update.UpdateService.Enabled ? new UpdateScreen() : new MainMenuScreen());
     }
 
     protected override void Update(GameTime gameTime)

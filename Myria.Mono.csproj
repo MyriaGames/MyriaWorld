@@ -7,6 +7,9 @@
     <TieredCompilation>false</TieredCompilation>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <!-- The release version (Setup/release.ps1 reads it; the self-update compares against it). -->
+    <Version>0.3.0.0</Version>
+    <Product>Myria World</Product>
   </PropertyGroup>
   <PropertyGroup>
     <ApplicationManifest>app.manifest</ApplicationManifest>

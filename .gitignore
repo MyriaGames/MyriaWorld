@@ -17,3 +17,9 @@ appsettings.local.json
 
 ## Local runtime state
 Data/settings.json
+
+## Release outputs (Setup/release.ps1)
+Setup/*.exe
+Setup/*.zip
+Setup/BUILDINFO_*.txt
+Setup/release-*/
