@@ -84,6 +84,18 @@ public class ModelLoadingTests
     }
 
     [Fact]
+    public void WarmUp_ParsesEverything_AndNeverThrows()
+    {
+        ModelLibrary.WarmUp(Path.Combine("Data", "no-such-models-folder"));   // nothing there: no-op
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        ModelLibrary.WarmUp(Path.Combine("Data", "models"));
+        var first = sw.Elapsed;
+        sw.Restart();
+        ModelLibrary.WarmUp(Path.Combine("Data", "models"));                   // all cached now
+        Assert.True(sw.Elapsed < first, $"second warm-up {sw.Elapsed} not faster than the first {first}");
+    }
+
+    [Fact]
     public void EveryCharacterModel_ParsesCorrectly_WhenLoadedInParallel()
     {
         // The library parses all figures on background threads at world load (no GPU involved).

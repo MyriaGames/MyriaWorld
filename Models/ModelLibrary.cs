@@ -103,9 +103,62 @@ public sealed class ModelLibrary
     {
         _gd = gd; _root = root; Config = config;
         foreach (var file in config.Animations)
-            try { foreach (var (name, clip) in AnimationClip.LoadAll(Path.Combine(root, file))) _clips[name] = clip; }
-            catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[models] animations {file}: {ex.Message}"); }
+            foreach (var (name, clip) in ClipFile(Path.Combine(root, file))) _clips[name] = clip;
     }
+
+    // ── Parsing caches (CPU only, thread-safe, shared by every library instance) ───────────────
+    // Files are parsed once, by whoever asks first: WarmUp on the loading screen's background
+    // thread, PreloadInBackground, or a first use. A library instance then only makes textures.
+
+    private sealed record Parsed(SkinnedModel? Model, Dictionary<string, AnimationClip> Clips);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<Parsed>> ParsedCharacters = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<StaticModel?>> ParsedScenery = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<Dictionary<string, AnimationClip>>> ParsedClipFiles = new(StringComparer.OrdinalIgnoreCase);
+
+    private static Dictionary<string, AnimationClip> ClipFile(string path) => ParsedClipFiles.GetOrAdd(Path.GetFullPath(path), p =>
+        new Lazy<Dictionary<string, AnimationClip>>(() =>
+        {
+            try { return AnimationClip.LoadAll(p); }
+            catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[models] animations {p}: {ex.Message}"); return new(StringComparer.OrdinalIgnoreCase); }
+        }, LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+
+    private static StaticModel? SceneryFile(string path) => ParsedScenery.GetOrAdd(Path.GetFullPath(path), p =>
+        new Lazy<StaticModel?>(() =>
+        {
+            try { return File.Exists(p) ? StaticModel.Load(p) : null; }
+            catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[models] scenery {p}: {ex.Message}"); return null; }
+        }, LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+
+    private static Parsed CharacterFile(string? path) => path is null ? new Parsed(null, new(StringComparer.OrdinalIgnoreCase))
+        : ParsedCharacters.GetOrAdd(Path.GetFullPath(path), p => new Lazy<Parsed>(() =>
+        {
+            try { return new Parsed(SkinnedModel.Load(p), AnimationClip.LoadAll(p)); }
+            catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[models] character {p}: {ex.Message}"); return new Parsed(null, new(StringComparer.OrdinalIgnoreCase)); }
+        }, LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+
+    /// <summary>Parses everything models.json names (shared animations, scenery, every figure) in
+    /// parallel. Call it off the main thread while a loading screen spins (it touches no GPU), so the
+    /// world screen finds it all parsed and only makes textures. Never throws.</summary>
+    public static void WarmUp(string root = "Data/models")
+    {
+        try
+        {
+            string json = Path.Combine(root, "models.json");
+            if (!File.Exists(json)) return;
+            var cfg = ModelConfig.Parse(File.ReadAllText(json));
+            var jobs = new List<Action>();
+            foreach (var f in cfg.Animations) jobs.Add(() => ClipFile(Path.Combine(root, f)));
+            foreach (var f in cfg.Scenery.Kinds.Values.SelectMany(k => k.Models).Concat(cfg.Scenery.Buildings.Values).Distinct())
+                jobs.Add(() => SceneryFile(Path.Combine(root, f)));
+            foreach (var n in FigureNames(cfg)) jobs.Add(() => CharacterFile(ModelPath(root, n)));
+            Parallel.ForEach(jobs, job => job());
+        }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[models] warm-up: {ex.Message}"); }
+    }
+
+    private static List<string> FigureNames(ModelConfig cfg) =>
+        cfg.Classes.Values.Concat(cfg.Monsters.Values).Append(cfg.ForClass(null)).Select(s => s.Model).Concat(cfg.Npcs)
+           .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
     /// <summary>The library for Data/models, or null if there's no models.json (the boxes stay).</summary>
     public static ModelLibrary? TryLoad(GraphicsDevice gd, string root = "Data/models")
@@ -148,39 +201,24 @@ public sealed class ModelLibrary
 
     /// <summary>A character model's file: a bare name is characters/&lt;name&gt;.glb (KayKit); a path
     /// like monsters/big_Dino is relative to Data/models (.glb, else .gltf).</summary>
-    private string? ModelPath(string name)
+    private string? ModelPath(string name) => ModelPath(_root, name);
+
+    private static string? ModelPath(string root, string name)
     {
-        string baseName = name.Contains('/') ? Path.Combine(_root, name) : Path.Combine(_root, "characters", name);
+        string baseName = name.Contains('/') ? Path.Combine(root, name) : Path.Combine(root, "characters", name);
         foreach (var ext in new[] { ".glb", ".gltf" })
             if (File.Exists(baseName + ext)) return baseName + ext;
         return null;
     }
 
-    /// <summary>A character file parsed (mesh, skeleton, its own clips) - CPU only, so it can run on a
-    /// background thread. Each file is parsed once, whoever asks first; others wait for that parse.</summary>
-    private sealed record Parsed(SkinnedModel? Model, Dictionary<string, AnimationClip> Clips);
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<Parsed>> _parsed = new(StringComparer.OrdinalIgnoreCase);
-
-    private Parsed Parse(string name) => _parsed.GetOrAdd(name, n => new Lazy<Parsed>(() =>
-    {
-        SkinnedModel? model = null;
-        var clips = new Dictionary<string, AnimationClip>(StringComparer.OrdinalIgnoreCase);
-        try
-        {
-            if (ModelPath(n) is { } path) { model = SkinnedModel.Load(path); clips = AnimationClip.LoadAll(path); }
-        }
-        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[models] character {n}: {ex.Message}"); }
-        return new Parsed(model, clips);
-    }, LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+    private Parsed Parse(string name) => CharacterFile(ModelPath(name));
 
     /// <summary>Parses every character model models.json names (classes, NPCs, monsters) on background
     /// threads, so a monster walking into view for the first time doesn't stall a frame for the file
     /// (50-600 ms each). Textures are still made on the main thread when a model is first used.</summary>
     public Task PreloadInBackground()
     {
-        var names = Config.Classes.Values.Concat(Config.Monsters.Values)
-            .Append(Config.ForClass(null)).Select(s => s.Model).Concat(Config.Npcs)
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var names = FigureNames(Config);
         return Task.Run(() => Parallel.ForEach(names, n => Parse(n)));
     }
 
@@ -203,13 +241,9 @@ public sealed class ModelLibrary
     public StaticModel? Scenery(string relativePath)
     {
         if (_scenery.TryGetValue(relativePath, out var cached)) return cached;
-        StaticModel? model = null;
-        try
-        {
-            string path = Path.Combine(_root, relativePath);
-            if (File.Exists(path)) { model = StaticModel.Load(path); model.CreateTextures(_gd); }
-        }
-        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[models] scenery {relativePath}: {ex.Message}"); }
+        var model = SceneryFile(Path.Combine(_root, relativePath));
+        try { model?.CreateTextures(_gd); }   // main thread
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[models] scenery textures {relativePath}: {ex.Message}"); model = null; }
         return _scenery[relativePath] = model;
     }
 

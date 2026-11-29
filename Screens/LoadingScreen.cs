@@ -88,6 +88,7 @@ public class LoadingScreen : Screen
             try
             {
                 WorldDataService.Load(online: false);   // offline: gameplay mods apply (FG6)
+                Myria.Mono.Models.ModelLibrary.WarmUp();  // parse the 3D models while the spinner turns
 
                 if (_loadName != null)
                 {
@@ -123,7 +124,9 @@ public class LoadingScreen : Screen
         try
         {
             WorldDataService.EnsureLoaded(online: true);   // the realm's data: no gameplay mods (FG6)
+            var warm = Task.Run(() => Myria.Mono.Models.ModelLibrary.WarmUp());   // models parse while we connect
             var outcome = await RealmWorldConnection.EnterAsync(_onlineName!);
+            await warm;
             if (outcome.Session is not { } session)
             {
                 _errorMessage = WorldDataService.Localize(outcome.Error switch
