@@ -3,6 +3,14 @@
 Everything here passes its automated tests but hasn't been played yet (status 2026-11-29). Tick
 items off, and note anything odd: what you did, what you expected, what happened.
 
+## Before playing: smoke run
+
+`tests/Myria.Mono.Smoke/run-smoke.ps1` builds Auth and the Mono realm into a temp folder, starts
+them on ports 5150/5151 with throwaway databases, and runs two scripted players through the client's
+real login, realm list, character creation and world entry, then chat, parties, trading, friends,
+guilds and shops (30 checks). It doesn't touch the dev Auth or the dev databases. If it says
+`SMOKE OK`, the servers and the connection work and the play-test can focus on the game itself.
+
 ## Setup (online)
 
 1. **Auth (v0.3) on localhost:5050.** Add the Mono realm to its `Realms` in

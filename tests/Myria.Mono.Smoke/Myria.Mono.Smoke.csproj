@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- End-to-end smoke run against real servers; started by run-smoke.ps1 (not part of dotnet test). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsTestProject>false</IsTestProject>
+    <NoWarn>$(NoWarn);MSB3270;NU1701</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The real client's services (ServerApiService, RealmWorldConnection) and the protocol. -->
+    <ProjectReference Include="..\..\Myria.Mono.csproj" />
+  </ItemGroup>
+</Project>
