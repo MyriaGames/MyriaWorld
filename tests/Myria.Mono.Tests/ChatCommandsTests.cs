@@ -13,6 +13,7 @@ public class ChatCommandsTests
     [InlineData("/party ready?", ChatChannels.Party, "ready?")]
     [InlineData("/G selling ore", ChatChannels.Global, "selling ore")]
     [InlineData("/say hi", ChatChannels.Say, "hi")]
+    [InlineData("/gu for the wolves", ChatChannels.Guild, "for the wolves")]
     public void Messages_GoToTheirChannel(string typed, string channel, string text)
     {
         var c = ChatCommands.Parse(typed);
@@ -43,6 +44,27 @@ public class ChatCommandsTests
     {
         var c = ChatCommands.Parse(typed);
         Assert.Equal((kind, target), (c.Kind, c.Target));
+    }
+
+    [Theory]
+    [InlineData("/guild", "", null)]
+    [InlineData("/guild create IRW Iron Wolves", "create", "IRW Iron Wolves")]
+    [InlineData("/guild invite Brom", "invite", "Brom")]
+    [InlineData("/Guild PROMOTE Brom extra", "promote", "Brom")]
+    [InlineData("/guild accept", "accept", null)]
+    [InlineData("/guild disband", "disband", null)]
+    public void GuildCommands(string typed, string sub, string? target)
+    {
+        var c = ChatCommands.Parse(typed);
+        Assert.Equal((ChatCommandKind.Guild, sub, target), (c.Kind, c.Text, c.Target));
+    }
+
+    [Fact]
+    public void GuildCommands_MissingParts_OrUnknown()
+    {
+        Assert.Equal(ChatCommandKind.Incomplete, ChatCommands.Parse("/guild create IRW").Kind);
+        Assert.Equal(ChatCommandKind.Incomplete, ChatCommands.Parse("/guild kick").Kind);
+        Assert.Equal(ChatCommandKind.Unknown, ChatCommands.Parse("/guild dance").Kind);
     }
 
     [Theory]

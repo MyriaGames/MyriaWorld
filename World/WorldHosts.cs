@@ -117,6 +117,7 @@ public sealed class RemoteWorldHost : IWorldHost
         _subscriptions.Add(_hub.On<TradeState?>(WorldHubNames.Trade, state => _inbox.Enqueue(() => Trade = state)));
         _subscriptions.Add(_hub.On<ShopState?>(WorldHubNames.MyShop, state => _inbox.Enqueue(() => MyShop = state)));
         _subscriptions.Add(_hub.On<ShopView?>(WorldHubNames.ShopView, view => _inbox.Enqueue(() => ShopView = view)));
+        _subscriptions.Add(_hub.On<GuildInfo>(WorldHubNames.Guild, info => _inbox.Enqueue(() => Guild = info)));
         _hub.Closed += OnClosed;
     }
 
@@ -228,6 +229,22 @@ public sealed class RemoteWorldHost : IWorldHost
     public void SetTradeGold(long bronze) => Send(WorldHubNames.SetTradeGold, bronze);
     public void ReadyTrade() => Send(WorldHubNames.ReadyTrade);
     public void CancelTrade() => Send(WorldHubNames.CancelTrade);
+
+    // ── Guilds (MP7) ──────────────────────────────────────────────────────────
+
+    /// <summary>The own guild and pending invites as the realm last sent them (null until then).</summary>
+    public GuildInfo? Guild { get; private set; }
+
+    public void CreateGuild(string tag, string name) => SendMany(WorldHubNames.CreateGuild, tag, name);
+    public void InviteToGuild(string name) => Send(WorldHubNames.InviteToGuild, name);
+    public void AcceptGuildInvite(int id) => Send(WorldHubNames.AcceptGuildInvite, id);
+    public void DeclineGuildInvite(int id) => Send(WorldHubNames.DeclineGuildInvite, id);
+    public void LeaveGuild() => Send(WorldHubNames.LeaveGuild);
+    public void KickFromGuild(string name) => Send(WorldHubNames.KickFromGuild, name);
+    public void PromoteInGuild(string name) => Send(WorldHubNames.PromoteInGuild, name);
+    public void DemoteInGuild(string name) => Send(WorldHubNames.DemoteInGuild, name);
+    public void TransferGuildLeader(string name) => Send(WorldHubNames.TransferGuildLeader, name);
+    public void DisbandGuild() => Send(WorldHubNames.DisbandGuild);
 
     // ── Player shops (MP6) ────────────────────────────────────────────────────
 

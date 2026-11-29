@@ -66,6 +66,13 @@ public class WorldScreen : Screen
     private Rectangle _tradeAccept, _tradeDecline;
     private readonly Myria.Mono.UI.TradeOverlay _tradeWindow = new();
     private readonly Myria.Mono.UI.ShopOverlay _shopWindow = new();
+    private readonly Myria.Mono.UI.GuildOverlay _guildWindow = new();
+    private bool _guildOpen;
+    /// <summary>Guild invites already announced in chat (MP7).</summary>
+    private readonly HashSet<int> _seenGuildInvites = new();
+    private GuildInfo? _lastGuildInfo;
+    /// <summary>Disband was clicked once; a second click before this time confirms it.</summary>
+    private double _disbandArmedUntil;
     /// <summary>The own shop's window is wanted (MP6); it shows once the realm sent the shop.</summary>
     private bool _ownShopOpen;
     /// <summary>The movement the player holds this frame; online it's sent once at the end of the
@@ -465,7 +472,9 @@ public class WorldScreen : Screen
             if (HandleInviteClick(ms)) { _prevMouse = ms; _prevKb = kb; return; }
             if (HandleChatKeys(kb)) kb = default;   // typing: the game sees no keys
             // The trade window blocks gameplay input while open (the world goes on).
+            AnnounceGuildInvites();
             if (_remote.Trade is { } trade) { HandleTradeWindow(trade, ms, kb); _prevMouse = ms; _prevKb = kb; return; }
+            if (_guildOpen && _remote.Guild is { } guild) { HandleGuildWindow(guild, ms, kb, gt); _prevMouse = ms; _prevKb = kb; return; }
             // Shop windows too (MP6).
             if (_remote.ShopView is { } view) { HandleBrowseWindow(view, ms, kb); _prevMouse = ms; _prevKb = kb; return; }
             if (_ownShopOpen && _remote.MyShop is { } own) { HandleOwnShopWindow(own, ms, kb); _prevMouse = ms; _prevKb = kb; return; }
@@ -845,7 +854,7 @@ public class WorldScreen : Screen
 
     private bool AnyPanelOpen => _npcDialog != null || _showInventory || _showPause || _dialogueOverlay.IsOpen
                               || _worldMap.IsOpen || _fastTravel.IsOpen || _questLogOverlay.IsOpen
-                              || _remote?.Trade != null || _remote?.ShopView != null || (_ownShopOpen && _remote?.MyShop != null);
+                              || _remote?.Trade != null || _remote?.ShopView != null || (_guildOpen && _remote?.Guild != null) || (_ownShopOpen && _remote?.MyShop != null);
 
     /// <summary>Enter opens the chat box and sends; Escape closes it. True while the game must not
     /// see the keyboard (typing, or the Enter/Escape that just closed the box is still held).</summary>
@@ -894,6 +903,7 @@ public class WorldScreen : Screen
             case ChatCommandKind.MakeLeader: _remote.MakePartyLeader(cmd.Target!); break;
             case ChatCommandKind.Trade:      _remote.ProposeTrade(cmd.Target!); break;
             case ChatCommandKind.LootMaster: _remote.SetLootMaster(cmd.Target); break;
+            case ChatCommandKind.Guild:      RunGuildCommand(cmd); break;
             case ChatCommandKind.Shop:
                 // MP6: opens a stall here if there's none yet; the window shows once the realm answers.
                 if (_remote.MyShop is null) { _remote.OpenShop(); _shopRequested = true; }
@@ -921,6 +931,8 @@ public class WorldScreen : Screen
                 if (line.Code is ChatCodes.TradeFailed or ChatCodes.TradeRefused && args.Length > 0)
                     args[0] = L($"mono.trade.reason.{args[0]}");
                 ShopChatArgs(line.Code, args);
+                if (line.Code == ChatCodes.GuildRefused && args.Length > 0) args[0] = L($"mono.guild.reason.{args[0]}");
+                if (line.Code == ChatCodes.GuildRankChanged && args.Length > 1) args[1] = L($"mono.guild.rank.{args[1]}");
                 if (line.Code is ChatCodes.ShopRefused or ChatCodes.ShopOpened) _shopRequested = false;
                 if (line.Code == ChatCodes.ShopRefused && _remote?.MyShop is null) _ownShopOpen = false;
                 _chat.Add(LF($"mono.chat.{line.Code}", args), ChatSystemColor);
@@ -934,6 +946,9 @@ public class WorldScreen : Screen
                 break;
             case ChatChannels.Whisper when line.To is { } to:
                 _chat.Add(LF("mono.chat.line_whisper_to", to, line.Text), new Color(230, 140, 220));
+                break;
+            case ChatChannels.Guild:
+                _chat.Add(LF("mono.chat.line_guild", from, line.Text), new Color(120, 220, 140));
                 break;
             case ChatChannels.Whisper:
                 _lastWhisperFrom = from;
@@ -1059,6 +1074,79 @@ public class WorldScreen : Screen
             case Myria.Mono.UI.TradeActionKind.ClearGold: remote.SetTradeGold(0); break;
             case Myria.Mono.UI.TradeActionKind.Ready:     remote.ReadyTrade(); break;
             case Myria.Mono.UI.TradeActionKind.Cancel:    remote.CancelTrade(); break;
+        }
+    }
+
+    // ── Guilds (MP7, online only) ─────────────────────────────────────────────
+
+    private void RunGuildCommand(ChatCommand cmd)
+    {
+        var remote = _remote!;
+        var invites = remote.Guild?.Invites ?? [];
+        switch (cmd.Text)
+        {
+            case "":        _guildOpen = true; _guildWindow.Reset(); break;
+            case "create":
+                var parts = cmd.Target!.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+                remote.CreateGuild(parts[0], parts[1]);
+                break;
+            case "invite":  remote.InviteToGuild(cmd.Target!); break;
+            case "accept" or "decline" when invites.Count == 0:
+                _chat.Add(LF("mono.chat.guild_refused", L("mono.guild.reason.no_invite")), ChatSystemColor);
+                break;
+            case "accept":  remote.AcceptGuildInvite(invites[0].Id); break;
+            case "decline": remote.DeclineGuildInvite(invites[0].Id); break;
+            case "leave":   remote.LeaveGuild(); break;
+            case "kick":    remote.KickFromGuild(cmd.Target!); break;
+            case "promote": remote.PromoteInGuild(cmd.Target!); break;
+            case "demote":  remote.DemoteInGuild(cmd.Target!); break;
+            case "leader":  remote.TransferGuildLeader(cmd.Target!); break;
+            case "disband": remote.DisbandGuild(); break;
+        }
+    }
+
+    /// <summary>A new guild invite (the realm keeps them 7 days, so this also covers ones that came
+    /// while offline) gets a chat line.</summary>
+    private void AnnounceGuildInvites()
+    {
+        var info = _remote?.Guild;
+        if (info is null || ReferenceEquals(info, _lastGuildInfo)) return;
+        _lastGuildInfo = info;
+        foreach (var invite in info.Invites)
+            if (_seenGuildInvites.Add(invite.Id))
+                _chat.Add(LF("mono.chat.guild_invited", invite.GuildName, invite.Tag, invite.Inviter), ChatSystemColor);
+    }
+
+    private void HandleGuildWindow(GuildInfo info, MouseState ms, KeyboardState kb, GameTime gameTime)
+    {
+        var remote = _remote!;
+        if (kb.IsKeyDown(Keys.Escape) && !_prevKb.IsKeyDown(Keys.Escape)) { _guildOpen = false; return; }
+        int wheel = ms.ScrollWheelValue - _prevMouse.ScrollWheelValue;
+        if (wheel != 0) _guildWindow.Scroll(Math.Sign(wheel), info.Guild?.Members.Count ?? 0);
+
+        bool left = ms.LeftButton == ButtonState.Released && _prevMouse.LeftButton == ButtonState.Pressed;
+        if (!left) return;
+        var a = _guildWindow.Click(ms.Position);
+        double now = gameTime.TotalGameTime.TotalSeconds;
+        switch (a.Kind)
+        {
+            case Myria.Mono.UI.GuildActionKind.Select:     _guildWindow.Select(a.Name); break;
+            case Myria.Mono.UI.GuildActionKind.Promote:    remote.PromoteInGuild(a.Name!); break;
+            case Myria.Mono.UI.GuildActionKind.Demote:     remote.DemoteInGuild(a.Name!); break;
+            case Myria.Mono.UI.GuildActionKind.Kick:       remote.KickFromGuild(a.Name!); break;
+            case Myria.Mono.UI.GuildActionKind.MakeLeader: remote.TransferGuildLeader(a.Name!); break;
+            case Myria.Mono.UI.GuildActionKind.Leave:      remote.LeaveGuild(); break;
+            case Myria.Mono.UI.GuildActionKind.Disband when now < _disbandArmedUntil:
+                remote.DisbandGuild();
+                _disbandArmedUntil = 0;
+                break;
+            case Myria.Mono.UI.GuildActionKind.Disband:
+                _disbandArmedUntil = now + 5;
+                _chat.Add(L("mono.guild.disband_confirm"), ChatSystemColor);
+                break;
+            case Myria.Mono.UI.GuildActionKind.Accept:     remote.AcceptGuildInvite(a.InviteId); break;
+            case Myria.Mono.UI.GuildActionKind.Decline:    remote.DeclineGuildInvite(a.InviteId); break;
+            case Myria.Mono.UI.GuildActionKind.Close:      _guildOpen = false; break;
         }
     }
 
@@ -1853,6 +1941,8 @@ public class WorldScreen : Screen
             _chat.Draw(sb, _sw, _sh);
             if (_remote.Trade is { } openTrade)
                 _tradeWindow.Draw(sb, _sw, _sh, openTrade, _player.Inventory.Items, Mouse.GetState().Position);
+            else if (_guildOpen && _remote.Guild is { } guildInfo)
+                _guildWindow.Draw(sb, _sw, _sh, guildInfo, _player.Name, Mouse.GetState().Position);
             else if (_remote.ShopView is { } browsed)
                 _shopWindow.DrawBrowse(sb, _sw, _sh, browsed, _player.Money.Balance.BronzeTotal, Mouse.GetState().Position);
             else if (_ownShopOpen && _remote.MyShop is { } myShop)
@@ -2344,7 +2434,7 @@ public class WorldScreen : Screen
             Gfx.Rect(sb, bx - 1, by - 1, barW + 2, barH + 2, Color.Black * 0.6f);
             Gfx.Rect(sb, bx, by, (int)(barW * frac), barH, new Color(90, 200, 110));
 
-            string name = LF("mono.world.player_label", o.Name, o.Level);
+            string name = (o.GuildTag is { } tag ? $"<{tag}> " : "") + LF("mono.world.player_label", o.Name, o.Level);
             var    nSz  = Assets.FontSmall.MeasureString(name);
             var    pos  = new Vector2(screen.X - nSz.X / 2f, by - 2 - nSz.Y);
             Gfx.Text(sb, Assets.FontSmall, name, pos + Vector2.One, Color.Black * 0.6f);

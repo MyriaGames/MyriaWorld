@@ -16,6 +16,7 @@ public enum ChatCommandKind
     Trade,       // Target (MP5)
     LootMaster,  // Target, or null: everyone rolls their own loot again
     Shop,        // open the own shop here, or show it (MP6)
+    Guild,       // Text: the /guild subcommand ("" opens the window), Target: its argument (MP7)
     Help,
     Unknown,     // Text: the command as typed
     Incomplete,  // Text: the command, missing its name or message
@@ -29,7 +30,9 @@ public sealed record ChatCommand(ChatCommandKind Kind, string? Channel = null, s
 /// channel or manage the party:
 /// <c>/p</c> party, <c>/g</c> global, <c>/s</c> say, <c>/w name text</c> whisper, <c>/r text</c> reply,
 /// <c>/invite name</c>, <c>/accept</c>, <c>/decline</c>, <c>/leave</c>, <c>/kick name</c>,
-/// <c>/leader name</c>, <c>/lootmaster [name]</c>, <c>/trade name</c>, <c>/shop</c>, <c>/help</c>. Long forms (<c>/party</c>, <c>/global</c>, <c>/say</c>,
+/// <c>/leader name</c>, <c>/lootmaster [name]</c>, <c>/trade name</c>, <c>/shop</c>, <c>/gu text</c> (guild chat),
+/// <c>/guild [create TAG name | invite name | accept | decline | leave | kick name | promote name |
+/// demote name | leader name | disband]</c>, <c>/help</c>. Long forms (<c>/party</c>, <c>/global</c>, <c>/say</c>,
 /// <c>/whisper</c>, <c>/tell</c>, <c>/reply</c>) work too. Character names have no spaces.
 /// </summary>
 public static class ChatCommands
@@ -49,6 +52,8 @@ public static class ChatCommands
             case "s" or "say":     return Message(ChatChannels.Say, rest, cmd);
             case "p" or "party":   return Message(ChatChannels.Party, rest, cmd);
             case "g" or "global":  return Message(ChatChannels.Global, rest, cmd);
+            case "gu":             return Message(ChatChannels.Guild, rest, cmd);
+            case "guild":          return Guild(rest);
             case "r" or "reply":   return rest.Length == 0 ? Incomplete(cmd) : new(ChatCommandKind.Reply, Text: rest);
             case "w" or "whisper" or "tell":
             {
@@ -71,6 +76,28 @@ public static class ChatCommands
             case "help" or "?": return new(ChatCommandKind.Help);
             default:        return new(ChatCommandKind.Unknown, Text: "/" + cmd);
         }
+    }
+
+    private static readonly HashSet<string> GuildNamed = ["invite", "kick", "promote", "demote", "leader"];
+    private static readonly HashSet<string> GuildPlain = ["", "accept", "decline", "leave", "disband"];
+
+    /// <summary><c>/guild</c> and its subcommands; <c>create</c> takes a tag and a name (the name may
+    /// have spaces), the rank commands a character name.</summary>
+    private static ChatCommand Guild(string rest)
+    {
+        int gap = rest.IndexOf(' ');
+        string sub = (gap < 0 ? rest : rest[..gap]).ToLowerInvariant();
+        string arg = gap < 0 ? "" : rest[(gap + 1)..].Trim();
+        if (GuildPlain.Contains(sub)) return new(ChatCommandKind.Guild, Text: sub);
+        if (GuildNamed.Contains(sub))
+        {
+            string name = arg.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+            return name.Length == 0 ? Incomplete("guild " + sub) : new(ChatCommandKind.Guild, Target: name, Text: sub);
+        }
+        if (sub == "create")
+            return arg.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries).Length < 2
+                ? Incomplete("guild create") : new(ChatCommandKind.Guild, Target: arg, Text: sub);
+        return new(ChatCommandKind.Unknown, Text: "/guild " + sub);
     }
 
     private static ChatCommand Message(string channel, string text, string cmd)
