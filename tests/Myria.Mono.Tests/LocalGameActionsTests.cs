@@ -281,6 +281,40 @@ public class LocalGameActionsTests
         Assert.Contains(quest, _player.ActiveQuests);
     }
 
+    /// <summary>A delivery quest built here (no giver/return NPC, so "here" is always true).</summary>
+    private Quest DeliveryQuest(int amount, int rewardGold = 0) => QuestManager.StartQuest(_player, new Quest
+    {
+        Id = "test_delivery", Name = "test", RequiredItems = new() { ["iron_ore"] = amount },
+        RewardXp = 10, RewardGold = rewardGold,
+    });
+
+    private int Ore() => _player.Inventory.Items.Where(i => i.Id == "iron_ore").Sum(i => i.StackSize);
+
+    [Fact]
+    public void TurnIn_TakesTheDeliveredItems_AndOnlyThoseNeeded()
+    {
+        var ore = ItemFactory.CreateItem("iron_ore", 5)!;
+        _player.Inventory.AddItem(ore, _player);
+        var quest = DeliveryQuest(3);
+        long xp = _player.Experience;
+
+        Assert.True(Run(Actions.TurnInQuestAsync(quest.Id)).Success);
+        Assert.Equal(2, Ore());                                     // 5 - 3: the bag paid the delivery
+        Assert.True(_player.Experience > xp || _player.Level > 1);
+    }
+
+    [Fact]
+    public void TurnIn_RewardsThatDontFit_RefuseTheHandIn_AndKeepTheItems()
+    {
+        _player.Inventory.AddItem(ItemFactory.CreateItem("iron_ore", 3)!, _player);
+        var quest = DeliveryQuest(3, rewardGold: 100);
+        _player.Money.Capacity = _player.Money.Balance.BronzeTotal;   // the purse is full
+
+        Assert.Equal("rewards_dont_fit", Run(Actions.TurnInQuestAsync(quest.Id)).Reason);
+        Assert.Equal(3, Ore());
+        Assert.Contains(quest, _player.ActiveQuests);
+    }
+
     [Fact]
     public void TurnIn_QuestNotActive_IsRefused()
         => Assert.Equal("not_active", Run(Actions.TurnInQuestAsync(KillQuest().Id)).Reason);

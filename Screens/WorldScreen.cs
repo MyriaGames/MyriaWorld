@@ -3265,6 +3265,7 @@ public class WorldScreen : Screen
             if (r.Success) AudioService.Play(Sfx.QuestComplete, 0.7f);
             NpcFeedback(r.Success ? LF("mono.world.quest_turned_in", name)
                       : r.Reason == "objectives_not_met" ? L("mono.world.quest_not_done")
+                      : r.Reason == "rewards_dont_fit"   ? L("mono.world.quest_rewards_dont_fit")
                       : L("mono.world.quest_not_acceptable"), 3f);
         });
     }

@@ -72,6 +72,7 @@
   "mono.world.cannot_heal": "Hier gibt es keine Heilung.",
   "mono.world.quest_not_acceptable": "Mit dieser Quest geht das gerade nicht.",
   "mono.world.quest_not_done": "Die Questziele sind noch nicht erfüllt.",
+  "mono.world.quest_rewards_dont_fit": "Schaffe erst Platz: Die Belohnung passt nicht in deine Tasche oder deinen Geldbeutel.",
   "mono.world.not_ready": "Nicht bereit",
   "mono.world.not_enough_mana": "Nicht genug Mana",
   "mono.world.no_target": "Kein Ziel",

@@ -72,6 +72,7 @@
   "mono.world.cannot_heal": "No healing available here.",
   "mono.world.quest_not_acceptable": "You can't do that with this quest right now.",
   "mono.world.quest_not_done": "The quest's objectives aren't complete yet.",
+  "mono.world.quest_rewards_dont_fit": "Make room first: the rewards would not fit in your bag or purse.",
   "mono.world.not_ready": "Not ready",
   "mono.world.not_enough_mana": "Not enough mana",
   "mono.world.no_target": "No target",
