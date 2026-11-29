@@ -933,6 +933,7 @@ public class WorldScreen : Screen
                 ShopChatArgs(line.Code, args);
                 if (line.Code == ChatCodes.GuildRefused && args.Length > 0) args[0] = L($"mono.guild.reason.{args[0]}");
                 if (line.Code == ChatCodes.GuildRankChanged && args.Length > 1) args[1] = L($"mono.guild.rank.{args[1]}");
+                if (line.Code == ChatCodes.GuildApplications && args.Length > 0) args[0] = L($"mono.guild.apps_state.{args[0]}");
                 if (line.Code is ChatCodes.ShopRefused or ChatCodes.ShopOpened) _shopRequested = false;
                 if (line.Code == ChatCodes.ShopRefused && _remote?.MyShop is null) _ownShopOpen = false;
                 _chat.Add(LF($"mono.chat.{line.Code}", args), ChatSystemColor);
@@ -1091,6 +1092,11 @@ public class WorldScreen : Screen
                 remote.CreateGuild(parts[0], parts[1]);
                 break;
             case "invite":  remote.InviteToGuild(cmd.Target!); break;
+            case "rookie":  remote.InviteRookieToGuild(cmd.Target!); break;
+            case "apply":
+                var apply = cmd.Target!.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+                remote.ApplyToGuild(apply[0], apply.Length > 1 ? apply[1] : null);
+                break;
             case "accept" or "decline" when invites.Count == 0:
                 _chat.Add(LF("mono.chat.guild_refused", L("mono.guild.reason.no_invite")), ChatSystemColor);
                 break;
@@ -1114,7 +1120,8 @@ public class WorldScreen : Screen
         _lastGuildInfo = info;
         foreach (var invite in info.Invites)
             if (_seenGuildInvites.Add(invite.Id))
-                _chat.Add(LF("mono.chat.guild_invited", invite.GuildName, invite.Tag, invite.Inviter), ChatSystemColor);
+                _chat.Add(LF(invite.AsRookie ? "mono.chat.guild_invited_rookie" : "mono.chat.guild_invited",
+                             invite.GuildName, invite.Tag, invite.Inviter), ChatSystemColor);
     }
 
     private void HandleGuildWindow(GuildInfo info, MouseState ms, KeyboardState kb, GameTime gameTime)
@@ -1122,7 +1129,8 @@ public class WorldScreen : Screen
         var remote = _remote!;
         if (kb.IsKeyDown(Keys.Escape) && !_prevKb.IsKeyDown(Keys.Escape)) { _guildOpen = false; return; }
         int wheel = ms.ScrollWheelValue - _prevMouse.ScrollWheelValue;
-        if (wheel != 0) _guildWindow.Scroll(Math.Sign(wheel), info.Guild?.Members.Count ?? 0);
+        if (wheel != 0) _guildWindow.Scroll(Math.Sign(wheel),
+            (_guildWindow.ShowingApplications ? info.Guild?.Applications?.Count : info.Guild?.Members.Count) ?? 0);
 
         bool left = ms.LeftButton == ButtonState.Released && _prevMouse.LeftButton == ButtonState.Pressed;
         if (!left) return;
@@ -1144,8 +1152,15 @@ public class WorldScreen : Screen
                 _disbandArmedUntil = now + 5;
                 _chat.Add(L("mono.guild.disband_confirm"), ChatSystemColor);
                 break;
-            case Myria.Mono.UI.GuildActionKind.Accept:     remote.AcceptGuildInvite(a.InviteId); break;
-            case Myria.Mono.UI.GuildActionKind.Decline:    remote.DeclineGuildInvite(a.InviteId); break;
+            case Myria.Mono.UI.GuildActionKind.Accept:     remote.AcceptGuildInvite(a.Id); break;
+            case Myria.Mono.UI.GuildActionKind.Decline:    remote.DeclineGuildInvite(a.Id); break;
+            case Myria.Mono.UI.GuildActionKind.Approve:    remote.ApproveGuildApplication(a.Id); break;
+            case Myria.Mono.UI.GuildActionKind.Reject:     remote.RejectGuildApplication(a.Id); break;
+            case Myria.Mono.UI.GuildActionKind.ShowApplications: _guildWindow.Show(applications: true); break;
+            case Myria.Mono.UI.GuildActionKind.ShowRoster: _guildWindow.Show(applications: false); break;
+            case Myria.Mono.UI.GuildActionKind.ToggleApplications when info.Guild is { } g:
+                remote.SetGuildApplications(!g.ApplicationsOpen);
+                break;
             case Myria.Mono.UI.GuildActionKind.Close:      _guildOpen = false; break;
         }
     }

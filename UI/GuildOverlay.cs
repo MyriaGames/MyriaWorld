@@ -1,20 +1,26 @@
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
+using Myria.Lib.Core.Entities.Characters;
 using Myria.Mono.Lib.Net;
 using Myria.Mono.Services;
 
 namespace Myria.Mono.UI;
 
-public enum GuildActionKind { None, Select, Promote, Demote, Kick, MakeLeader, Leave, Disband, Accept, Decline, Close }
+public enum GuildActionKind
+{
+    None, Select, Promote, Demote, Kick, MakeLeader, Leave, Disband, Accept, Decline, Close,
+    ShowRoster, ShowApplications, Approve, Reject, ToggleApplications,
+}
 
 /// <summary>What a click in the guild window asks for. <see cref="Name"/>: the member it's about;
-/// <see cref="InviteId"/>: the invite (Accept, Decline).</summary>
-public readonly record struct GuildAction(GuildActionKind Kind, string? Name = null, int InviteId = 0);
+/// <see cref="Id"/>: the invite (Accept, Decline) or application (Approve, Reject).</summary>
+public readonly record struct GuildAction(GuildActionKind Kind, string? Name = null, int Id = 0);
 
 /// <summary>
-/// The guild window (MP7, online only). In a guild: name and tag, the roster (rank, level, online)
-/// and, for the selected member, the rank actions; Leave or Disband. Without one: the pending
-/// invites with Accept/Decline, and how to found a guild. The realm decides everything.
+/// The guild window (MP7, online only). In a guild: name, tag, treasury, the roster (rank, level,
+/// online) and, for the selected member, the rank actions; Leave or Disband; for wards and up the
+/// applications switch, for officers the applications waiting. Without one: the pending invites
+/// with Join/Decline, and how to found or apply to a guild. The realm decides everything.
 /// </summary>
 public sealed class GuildOverlay
 {
@@ -25,9 +31,12 @@ public sealed class GuildOverlay
     private int _scroll;
 
     public string? Selected { get; private set; }
+    /// <summary>Showing the applications instead of the roster (officers).</summary>
+    public bool ShowingApplications { get; private set; }
 
-    public void Reset() { _scroll = 0; Selected = null; }
+    public void Reset() { _scroll = 0; Selected = null; ShowingApplications = false; }
     public void Select(string? name) => Selected = name;
+    public void Show(bool applications) { ShowingApplications = applications; _scroll = 0; }
     public void Scroll(int notches, int count) => _scroll = Math.Clamp(_scroll - notches, 0, Math.Max(0, count - ListRows));
 
     public GuildAction Click(Point at)
@@ -45,7 +54,11 @@ public sealed class GuildOverlay
         var r = Bounds(sw, sh);
         Gfx.Rect(sb, r, Theme.PanelDark * 0.97f);
         Gfx.Border(sb, r, Theme.Gold);
-        if (info.Guild is { } guild) DrawGuild(sb, r, guild, me, mouse);
+        if (info.Guild is { } guild)
+        {
+            if (ShowingApplications && guild.Applications is { } apps) DrawApplications(sb, r, guild, apps, mouse);
+            else DrawGuild(sb, r, guild, me, mouse);
+        }
         else DrawInvites(sb, r, info.Invites, mouse);
 
         var close = new Rectangle(r.Right - Pad - 110, r.Bottom - 40, 110, 28);
@@ -53,13 +66,29 @@ public sealed class GuildOverlay
         _hits.Add((close, new GuildAction(GuildActionKind.Close)));
     }
 
-    private void DrawGuild(SpriteBatch sb, Rectangle r, GuildState guild, string me, Point mouse)
+    private void Header(SpriteBatch sb, Rectangle r, GuildState guild, Point mouse)
     {
         var small = Assets.FontSmall;
         Gfx.Text(sb, Assets.FontNormal, Assets.SafeString($"{guild.Name}  <{guild.Tag}>"), new Vector2(r.X + Pad, r.Y + 12), Theme.GoldSoft);
         int online = guild.Members.Count(m => m.Online);
         Gfx.Text(sb, small, Assets.SafeString(LF("mono.guild.summary", L($"mono.guild.rank.{guild.MyRank}"), guild.Members.Count, online)),
                  new Vector2(r.X + Pad, r.Y + 40), Theme.ForegroundDim);
+        string treasury = LF("mono.guild.treasury", new Money(guild.Treasury).ToString());
+        float tw = small.MeasureString(treasury).X;
+        Gfx.Text(sb, small, treasury, new Vector2(r.Right - Pad - tw, r.Y + 16), new Color(220, 185, 60));
+
+        if (guild.MyRank >= GuildRank.Ward)
+        {
+            var toggle = new Rectangle(r.Right - Pad - 200, r.Y + 36, 200, 22);
+            Button(sb, toggle, L(guild.ApplicationsOpen ? "mono.guild.apps_open" : "mono.guild.apps_closed"), toggle.Contains(mouse));
+            _hits.Add((toggle, new GuildAction(GuildActionKind.ToggleApplications)));
+        }
+    }
+
+    private void DrawGuild(SpriteBatch sb, Rectangle r, GuildState guild, string me, Point mouse)
+    {
+        var small = Assets.FontSmall;
+        Header(sb, r, guild, mouse);
 
         int x = r.X + Pad, top = r.Y + ListTop, w = Width - 2 * Pad;
         Gfx.Rect(sb, x, top + 18, w, 1, Theme.Gold * 0.4f);
@@ -103,6 +132,45 @@ public sealed class GuildOverlay
         var leave = new Rectangle(x, r.Bottom - 40, 140, 28);
         Button(sb, leave, L(leader ? "mono.guild.disband" : "mono.guild.leave"), leave.Contains(mouse));
         _hits.Add((leave, new GuildAction(leader ? GuildActionKind.Disband : GuildActionKind.Leave)));
+
+        if (guild.Applications is { } apps)
+        {
+            var show = new Rectangle(x + 150, r.Bottom - 40, 170, 28);
+            Button(sb, show, LF("mono.guild.applications", apps.Count), show.Contains(mouse));
+            _hits.Add((show, new GuildAction(GuildActionKind.ShowApplications)));
+        }
+    }
+
+    private void DrawApplications(SpriteBatch sb, Rectangle r, GuildState guild, List<GuildApplicationState> apps, Point mouse)
+    {
+        var small = Assets.FontSmall;
+        Header(sb, r, guild, mouse);
+        int x = r.X + Pad, top = r.Y + ListTop, w = Width - 2 * Pad;
+        Gfx.Text(sb, small, LF("mono.guild.applications", apps.Count), new Vector2(x, top), Theme.Gold);
+        Gfx.Rect(sb, x, top + 18, w, 1, Theme.Gold * 0.4f);
+        if (apps.Count == 0)
+            Gfx.Text(sb, small, L("mono.guild.no_applications"), new Vector2(x + 4, top + 26), Theme.ForegroundDim);
+
+        const int rowH = 40, rows = 8;
+        _scroll = Math.Clamp(_scroll, 0, Math.Max(0, apps.Count - rows));
+        for (int i = 0; i < rows && _scroll + i < apps.Count; i++)
+        {
+            var app = apps[_scroll + i];
+            int y = top + 24 + i * rowH;
+            Gfx.Text(sb, small, Assets.SafeString(LF("mono.guild.applicant", app.Name, app.Level)), new Vector2(x + 4, y + 2), Theme.Foreground);
+            if (app.Message is { } msg)
+                Gfx.Text(sb, small, Assets.SafeString(Clip(msg, 64)), new Vector2(x + 4, y + 18), Theme.ForegroundDim);
+            var approve = new Rectangle(x + w - 216, y + 4, 104, 26);
+            var reject  = new Rectangle(x + w - 106, y + 4, 104, 26);
+            Button(sb, approve, L("mono.guild.approve"), approve.Contains(mouse));
+            Button(sb, reject, L("mono.guild.reject"), reject.Contains(mouse));
+            _hits.Add((approve, new GuildAction(GuildActionKind.Approve, Id: app.Id)));
+            _hits.Add((reject, new GuildAction(GuildActionKind.Reject, Id: app.Id)));
+        }
+
+        var back = new Rectangle(x, r.Bottom - 40, 140, 28);
+        Button(sb, back, L("mono.guild.back_to_roster"), back.Contains(mouse));
+        _hits.Add((back, new GuildAction(GuildActionKind.ShowRoster)));
     }
 
     private void DrawInvites(SpriteBatch sb, Rectangle r, List<GuildInviteState> invites, Point mouse)
@@ -120,16 +188,19 @@ public sealed class GuildOverlay
         {
             var inv = invites[i];
             int y = top + 24 + i * 30;
-            Gfx.Text(sb, small, Assets.SafeString(LF("mono.guild.invite_line", inv.GuildName, inv.Tag, inv.Inviter)),
-                     new Vector2(x + 4, y + 6), Theme.Foreground);
+            string line = LF("mono.guild.invite_line", inv.GuildName, inv.Tag, inv.Inviter) + (inv.AsRookie ? " " + L("mono.guild.as_rookie") : "");
+            Gfx.Text(sb, small, Assets.SafeString(line), new Vector2(x + 4, y + 6), Theme.Foreground);
             var accept  = new Rectangle(x + w - 216, y, 104, 26);
             var decline = new Rectangle(x + w - 106, y, 104, 26);
             Button(sb, accept, L("mono.guild.accept"), accept.Contains(mouse));
             Button(sb, decline, L("mono.guild.decline"), decline.Contains(mouse));
-            _hits.Add((accept, new GuildAction(GuildActionKind.Accept, InviteId: inv.Id)));
-            _hits.Add((decline, new GuildAction(GuildActionKind.Decline, InviteId: inv.Id)));
+            _hits.Add((accept, new GuildAction(GuildActionKind.Accept, Id: inv.Id)));
+            _hits.Add((decline, new GuildAction(GuildActionKind.Decline, Id: inv.Id)));
         }
+        Gfx.Text(sb, small, L("mono.guild.how_to_apply"), new Vector2(x, r.Bottom - 70), Theme.ForegroundDim);
     }
+
+    private static string Clip(string s, int max) => s.Length <= max ? s : s[..(max - 1)] + "…";
 
     private static bool Same(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 

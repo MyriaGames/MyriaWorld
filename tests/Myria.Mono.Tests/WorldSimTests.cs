@@ -538,6 +538,17 @@ public class WorldSimTests
     }
 
     [Fact]
+    public void AnXpBonus_AddsItsShareOfTheMonstersXp()
+    {
+        var (sim, a, _, m) = Duo();
+        a.XpBonus = 0.07;
+        m.Data.CurrentHealth = 1;
+        var kill = KillWith(sim, 1, m).OfType<MonsterKilledEvent>().Single(e => e.PlayerId == 1);
+        long expected = m.Data.Exp + (long)(m.Data.Exp * 0.07);
+        Assert.Equal(expected, kill.Reward.Xp);
+    }
+
+    [Fact]
     public void Kill_PaysOnlyThoseWhoFought_NotWhoeverStoodBy()
     {
         var (sim, a, b, m) = Duo();

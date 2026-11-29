@@ -245,6 +245,12 @@ public sealed class RemoteWorldHost : IWorldHost
     public void DemoteInGuild(string name) => Send(WorldHubNames.DemoteInGuild, name);
     public void TransferGuildLeader(string name) => Send(WorldHubNames.TransferGuildLeader, name);
     public void DisbandGuild() => Send(WorldHubNames.DisbandGuild);
+    public void InviteRookieToGuild(string name) => Send(WorldHubNames.InviteRookieToGuild, name);
+    /// <summary>Applies to the guild with this tag (or name), with an optional message.</summary>
+    public void ApplyToGuild(string tagOrName, string? message) => SendMany(WorldHubNames.ApplyToGuild, tagOrName, message);
+    public void ApproveGuildApplication(int id) => Send(WorldHubNames.ApproveGuildApplication, id);
+    public void RejectGuildApplication(int id) => Send(WorldHubNames.RejectGuildApplication, id);
+    public void SetGuildApplications(bool open) => SendMany(WorldHubNames.SetGuildApplications, open);
 
     // ── Player shops (MP6) ────────────────────────────────────────────────────
 

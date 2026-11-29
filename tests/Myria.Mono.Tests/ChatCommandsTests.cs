@@ -50,6 +50,8 @@ public class ChatCommandsTests
     [InlineData("/guild", "", null)]
     [InlineData("/guild create IRW Iron Wolves", "create", "IRW Iron Wolves")]
     [InlineData("/guild invite Brom", "invite", "Brom")]
+    [InlineData("/guild rookie Brom", "rookie", "Brom")]
+    [InlineData("/guild apply IRW strong arm, good company", "apply", "IRW strong arm, good company")]
     [InlineData("/Guild PROMOTE Brom extra", "promote", "Brom")]
     [InlineData("/guild accept", "accept", null)]
     [InlineData("/guild disband", "disband", null)]
@@ -64,6 +66,7 @@ public class ChatCommandsTests
     {
         Assert.Equal(ChatCommandKind.Incomplete, ChatCommands.Parse("/guild create IRW").Kind);
         Assert.Equal(ChatCommandKind.Incomplete, ChatCommands.Parse("/guild kick").Kind);
+        Assert.Equal(ChatCommandKind.Incomplete, ChatCommands.Parse("/guild apply").Kind);
         Assert.Equal(ChatCommandKind.Unknown, ChatCommands.Parse("/guild dance").Kind);
     }
 

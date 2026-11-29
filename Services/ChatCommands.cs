@@ -31,8 +31,8 @@ public sealed record ChatCommand(ChatCommandKind Kind, string? Channel = null, s
 /// <c>/p</c> party, <c>/g</c> global, <c>/s</c> say, <c>/w name text</c> whisper, <c>/r text</c> reply,
 /// <c>/invite name</c>, <c>/accept</c>, <c>/decline</c>, <c>/leave</c>, <c>/kick name</c>,
 /// <c>/leader name</c>, <c>/lootmaster [name]</c>, <c>/trade name</c>, <c>/shop</c>, <c>/gu text</c> (guild chat),
-/// <c>/guild [create TAG name | invite name | accept | decline | leave | kick name | promote name |
-/// demote name | leader name | disband]</c>, <c>/help</c>. Long forms (<c>/party</c>, <c>/global</c>, <c>/say</c>,
+/// <c>/guild [create TAG name | invite name | rookie name | apply TAG [message] | accept | decline |
+/// leave | kick name | promote name | demote name | leader name | disband]</c>, <c>/help</c>. Long forms (<c>/party</c>, <c>/global</c>, <c>/say</c>,
 /// <c>/whisper</c>, <c>/tell</c>, <c>/reply</c>) work too. Character names have no spaces.
 /// </summary>
 public static class ChatCommands
@@ -78,7 +78,7 @@ public static class ChatCommands
         }
     }
 
-    private static readonly HashSet<string> GuildNamed = ["invite", "kick", "promote", "demote", "leader"];
+    private static readonly HashSet<string> GuildNamed = ["invite", "rookie", "kick", "promote", "demote", "leader"];
     private static readonly HashSet<string> GuildPlain = ["", "accept", "decline", "leave", "disband"];
 
     /// <summary><c>/guild</c> and its subcommands; <c>create</c> takes a tag and a name (the name may
@@ -94,6 +94,8 @@ public static class ChatCommands
             string name = arg.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
             return name.Length == 0 ? Incomplete("guild " + sub) : new(ChatCommandKind.Guild, Target: name, Text: sub);
         }
+        if (sub == "apply")
+            return arg.Length == 0 ? Incomplete("guild apply") : new(ChatCommandKind.Guild, Target: arg, Text: sub);
         if (sub == "create")
             return arg.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries).Length < 2
                 ? Incomplete("guild create") : new(ChatCommandKind.Guild, Target: arg, Text: sub);
