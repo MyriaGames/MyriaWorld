@@ -54,13 +54,42 @@ public class ModelLoadingTests
         Assert.Equal(clips["Death_A"].Duration, anim.Time, 3);
     }
 
+    /// <summary>The library's rule: a bare name is a KayKit character, a path is under Data/models.</summary>
+    private static string CharacterFile(string model) =>
+        model.Contains('/') ? File(model.Split('/')) + ".glb" : File("characters", model + ".glb");
+
+    [Fact]
+    public void EveryMonster_HasAModel_AndTheQuaterniusOnesBringTheirOwnClips()
+    {
+        var cfg = ModelConfig.Parse(System.IO.File.ReadAllText(File("models.json")));
+        using var doc = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(Path.Combine("Data", "common", "monsters.json")));
+        foreach (var m in doc.RootElement.EnumerateArray())
+        {
+            string key = m.GetProperty("Name").GetString()!;
+            Assert.True(cfg.ForMonster(key) is not null, $"{key} has no model");
+        }
+
+        foreach (var model in cfg.Monsters.Values.Select(s => s.Model).Where(n => n.StartsWith("monsters/")).Distinct())
+        {
+            var clips = AnimationClip.LoadAll(CharacterFile(model));
+            foreach (var role in new[] { "idle", "walk", "attack", "hit", "death" })
+                Assert.True(cfg.Clips[role].Any(clips.ContainsKey), $"{model}: no clip for {role}");
+            // ...and they drive its own rig (by name), not the KayKit one.
+            var anim = new Animator(SkinnedModel.Load(CharacterFile(model)));
+            anim.Play(clips[cfg.Clips["walk"].First(clips.ContainsKey)]);
+            anim.Update(0.2f);
+            anim.Skin(Color.White);
+            Assert.All(anim.Vertices, v => Assert.False(float.IsNaN(v.Position.Y)));
+        }
+    }
+
     [Fact]
     public void EveryModelNamedInModelsJson_ExistsAndLoads()
     {
         var cfg = ModelConfig.Parse(System.IO.File.ReadAllText(File("models.json")));
         var specs = cfg.Classes.Values.Concat(cfg.Monsters.Values).Append(cfg.ForClass(null)).ToList();
         foreach (var model in specs.Select(s => s.Model).Concat(cfg.Npcs).Distinct())
-            Assert.True(SkinnedModel.Load(File("characters", model + ".glb")).VertexCount > 0, model);
+            Assert.True(SkinnedModel.Load(CharacterFile(model)).VertexCount > 0, model);
         foreach (var w in specs.SelectMany(s => new[] { s.Right, s.Left }).OfType<string>().Distinct())
             Assert.NotEmpty(StaticModel.Load(File("weapons", w + ".gltf")).Positions);
 

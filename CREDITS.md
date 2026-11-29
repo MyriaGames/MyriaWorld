@@ -11,6 +11,8 @@ Third-party assets and libraries shipped with the Myria MonoGame client.
 | KayKit Forest Nature Pack 1.0 (trees, bushes, rocks, grass) | Kay Lousberg, [kaylousberg.com](https://www.kaylousberg.com) | CC0 1.0 | `Data/models/nature` |
 | KayKit Medieval Builder Pack 1.0 (houses, market, mill, well…) | Kay Lousberg, [kaylousberg.com](https://www.kaylousberg.com) | CC0 1.0 | `Data/models/buildings` |
 
+| Ultimate Monsters (creature models with animations) | Quaternius, [quaternius.com](https://quaternius.com) | CC0 1.0 | `Data/models/monsters` (converted from glTF to .glb, renamed `<set>_<name>`) |
+
 Licence texts: `Data/models/KayKit_*_License.txt`.
 
 ## Sound and music (CC0, no attribution required)

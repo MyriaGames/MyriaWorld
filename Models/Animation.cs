@@ -41,7 +41,10 @@ public sealed class AnimationClip
                         (tr.ST, tr.SV) = Keys(ch.GetScaleSampler(), v => v.ToXna()); break;
                 }
             }
-            clips[anim.Name] = new AnimationClip { Name = anim.Name, Duration = anim.Duration, Tracks = [.. tracks.Values] };
+            var clip = new AnimationClip { Name = anim.Name, Duration = anim.Duration, Tracks = [.. tracks.Values] };
+            clips[anim.Name] = clip;
+            // Exporters prefix the armature ("CharacterArmature|Idle"): reachable by the bare name too.
+            if (anim.Name.Contains('|')) clips.TryAdd(anim.Name[(anim.Name.LastIndexOf('|') + 1)..], clip);
         }
         return clips;
     }

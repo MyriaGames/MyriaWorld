@@ -36,7 +36,9 @@ public sealed class ModelConfig
 {
     public float Height { get; init; } = 1.85f;
     public List<string> Animations { get; init; } = [];
-    public Dictionary<string, string> Clips { get; init; } = new();
+    /// <summary>Per role (idle, walk, run, attack, cast, hit, death) the clip names to try, in order:
+    /// first among the model's own animations, then the shared ones (KayKit's files).</summary>
+    public Dictionary<string, List<string>> Clips { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, AvatarSpec> Classes { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     public AvatarSpec? DefaultClass { get; init; }
     public List<string> Npcs { get; init; } = [];
@@ -89,6 +91,7 @@ public sealed class ModelLibrary
     private readonly Dictionary<string, SkinnedModel?> _characters = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (StaticModel Model, VertexPositionColorTexture[] Verts)?> _props = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, AnimationClip> _clips = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Dictionary<string, AnimationClip>> _ownClips = new(StringComparer.OrdinalIgnoreCase);
 
     public ModelConfig Config { get; }
 
@@ -112,15 +115,34 @@ public sealed class ModelLibrary
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[models] {ex.Message}"); return null; }
     }
 
-    /// <summary>The clip for a role of models.json's "clips" (idle, walk, run, attack, cast, hit, death).</summary>
-    public AnimationClip? Clip(string role) =>
-        Config.Clips.TryGetValue(role, out var name) && _clips.TryGetValue(name, out var clip) ? clip : null;
+    /// <summary>The shared clip for a role (models.json "clips"), or null.</summary>
+    public AnimationClip? Clip(string role) => Clip(role, null);
+
+    /// <summary>The clip for a role: the first of its candidate names among <paramref name="own"/>
+    /// (the model's own animations), else among the shared clips.</summary>
+    public AnimationClip? Clip(string role, IReadOnlyDictionary<string, AnimationClip>? own)
+    {
+        if (!Config.Clips.TryGetValue(role, out var names)) return null;
+        if (own != null) foreach (var n in names) if (own.TryGetValue(n, out var c)) return c;
+        foreach (var n in names) if (_clips.TryGetValue(n, out var c)) return c;
+        return null;
+    }
 
     public Avatar? Create(AvatarSpec? spec)
     {
         if (spec is null || Character(spec.Model) is not { } model) return null;
-        return new Avatar(this, model, Prop(spec.Right), Prop(spec.Left),
+        return new Avatar(this, model, OwnClips(spec.Model), Prop(spec.Right), Prop(spec.Left),
                           Config.Height * spec.Scale / model.Height, spec.TintColor);
+    }
+
+    /// <summary>A character model's file: a bare name is characters/&lt;name&gt;.glb (KayKit); a path
+    /// like monsters/big_Dino is relative to Data/models (.glb, else .gltf).</summary>
+    private string? ModelPath(string name)
+    {
+        string baseName = name.Contains('/') ? Path.Combine(_root, name) : Path.Combine(_root, "characters", name);
+        foreach (var ext in new[] { ".glb", ".gltf" })
+            if (File.Exists(baseName + ext)) return baseName + ext;
+        return null;
     }
 
     private SkinnedModel? Character(string name)
@@ -129,11 +151,20 @@ public sealed class ModelLibrary
         SkinnedModel? model = null;
         try
         {
-            model = SkinnedModel.Load(Path.Combine(_root, "characters", name + ".glb"));
-            model.CreateTextures(_gd);
+            if (ModelPath(name) is { } path) { model = SkinnedModel.Load(path); model.CreateTextures(_gd); }
         }
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[models] character {name}: {ex.Message}"); }
         return _characters[name] = model;
+    }
+
+    /// <summary>The animations inside a character's own file (Quaternius monsters bring theirs).</summary>
+    private Dictionary<string, AnimationClip> OwnClips(string name)
+    {
+        if (_ownClips.TryGetValue(name, out var cached)) return cached;
+        var clips = new Dictionary<string, AnimationClip>(StringComparer.OrdinalIgnoreCase);
+        try { if (ModelPath(name) is { } path) clips = AnimationClip.LoadAll(path); }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[models] clips {name}: {ex.Message}"); }
+        return _ownClips[name] = clips;
     }
 
     private readonly Dictionary<string, StaticModel?> _scenery = new(StringComparer.OrdinalIgnoreCase);
@@ -176,6 +207,7 @@ public sealed class ModelLibrary
 public sealed class Avatar
 {
     private readonly ModelLibrary _lib;
+    private readonly IReadOnlyDictionary<string, AnimationClip> _own;
     private readonly Animator _anim;
     private readonly (StaticModel Model, VertexPositionColorTexture[] Verts)? _right, _left;
     private readonly float _scale;
@@ -187,13 +219,15 @@ public sealed class Avatar
 
     public const float RunSpeed = 3.2f;
 
-    internal Avatar(ModelLibrary lib, SkinnedModel model,
+    internal Avatar(ModelLibrary lib, SkinnedModel model, IReadOnlyDictionary<string, AnimationClip> ownClips,
                     (StaticModel, VertexPositionColorTexture[])? right, (StaticModel, VertexPositionColorTexture[])? left,
                     float scale, Color tint)
     {
-        _lib = lib; _anim = new Animator(model); _right = right; _left = left; _scale = scale; _tint = tint;
-        _anim.Play(lib.Clip("idle"), fade: 0f, startAt: Random.Shared.NextSingle() * 1.5f);
+        _lib = lib; _own = ownClips; _anim = new Animator(model); _right = right; _left = left; _scale = scale; _tint = tint;
+        _anim.Play(Clip("idle"), fade: 0f, startAt: Random.Shared.NextSingle() * 1.5f);
     }
+
+    private AnimationClip? Clip(string role) => _lib.Clip(role, _own);
 
     /// <summary>Height of the figure in the world.</summary>
     public float Height => _anim.Model.Height * _scale;
@@ -204,7 +238,7 @@ public sealed class Avatar
 
     private void OneShot(string role, float speed)
     {
-        if (_dead || _lib.Clip(role) is not { } clip) return;
+        if (_dead || Clip(role) is not { } clip) return;
         _anim.Play(clip, loop: false, speed: speed, fade: 0.08f, restart: true);
         _action = true;
     }
@@ -223,17 +257,17 @@ public sealed class Avatar
 
         if (dead)
         {
-            if (!_dead) { _dead = true; _action = false; _anim.Play(_lib.Clip("death"), loop: false, fade: 0.1f); }
+            if (!_dead) { _dead = true; _action = false; _anim.Play(Clip("death"), loop: false, fade: 0.1f); }
         }
         else
         {
-            if (_dead) { _dead = false; _anim.Play(_lib.Clip("idle"), fade: 0f, restart: true); }
+            if (_dead) { _dead = false; _anim.Play(Clip("idle"), fade: 0f, restart: true); }
             if (_action && _anim.Finished) _action = false;
             if (!_action)
             {
-                if (_speed > RunSpeed)      _anim.Play(_lib.Clip("run"),  speed: Math.Clamp(_speed / 5.5f, 0.7f, 1.6f));
-                else if (_speed > 0.4f)     _anim.Play(_lib.Clip("walk"), speed: Math.Clamp(_speed / 2f, 0.6f, 1.6f));
-                else                        _anim.Play(_lib.Clip("idle"));
+                if (_speed > RunSpeed)      _anim.Play(Clip("run"),  speed: Math.Clamp(_speed / 5.5f, 0.7f, 1.6f));
+                else if (_speed > 0.4f)     _anim.Play(Clip("walk"), speed: Math.Clamp(_speed / 2f, 0.6f, 1.6f));
+                else                        _anim.Play(Clip("idle"));
             }
         }
         _anim.Update(dt);
