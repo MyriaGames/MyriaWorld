@@ -160,6 +160,10 @@ public sealed class StaticModel
     public required Vector2[]   Uvs        { get; init; }
     public required Color[]     BaseColors { get; init; }
     public required ModelPart[] Parts      { get; init; }
+    /// <summary>Bounding box corners in model space.</summary>
+    public Vector3 Min { get; private init; }
+    public Vector3 Max { get; private init; }
+    public Vector3 Size => Max - Min;
 
     public void CreateTextures(GraphicsDevice gd) => ModelTextures.Create(gd, Parts);
 
@@ -189,10 +193,13 @@ public sealed class StaticModel
                 foreach (var i in prim.GetIndices()) part.Idx.Add(start + (int)i);
             }
         }
+        var min = pos.Count == 0 ? Vector3.Zero : pos.Aggregate(new Vector3(float.MaxValue), Vector3.Min);
+        var max = pos.Count == 0 ? Vector3.Zero : pos.Aggregate(new Vector3(float.MinValue), Vector3.Max);
         return new StaticModel
         {
             Positions = [.. pos], Normals = [.. nrm], Uvs = [.. uv], BaseColors = [.. col],
             Parts = parts.Values.Select(x => new ModelPart { Indices = [.. x.Idx], ImageBytes = x.Image }).ToArray(),
+            Min = min, Max = max,
         };
     }
 }
@@ -205,8 +212,10 @@ internal static class ModelTextures
     public static (Color Color, byte[]? Image, int ImageIndex) MaterialOf(Material? material)
     {
         if (material?.FindChannel("BaseColor") is not { } channel) return (Color.White, null, -1);
+        // glTF base colours are linear; the effect works in sRGB (textures are already sRGB).
         var c = channel.Color;
-        var color = new Color(c.X, c.Y, c.Z, 1f);
+        static float Srgb(float v) => MathF.Pow(Math.Clamp(v, 0f, 1f), 1f / 2.2f);
+        var color = new Color(Srgb(c.X), Srgb(c.Y), Srgb(c.Z), 1f);
         if (channel.Texture?.PrimaryImage is { } image)
             return (color, image.Content.Content.ToArray(), image.LogicalIndex);
         return (color, null, -1);

@@ -80,11 +80,14 @@ public static class MeshBuilder
         var apex = new Vector3((baseMin.X + baseMax.X) * 0.5f, apexY,
                                (baseMin.Z + baseMax.Z) * 0.5f);
 
+        // Fronts are counter-clockwise seen from outside (the world culls clockwise); a pyramid
+        // pointing down (stalactites) turns that around, so its corners go the other way.
         Color mid = Lerp(bright, dark, 0.5f);
-        AddTri(verts, idx, sw, se, apex, bright);   // front
-        AddTri(verts, idx, se, ne, apex, mid);       // right
-        AddTri(verts, idx, ne, nw, apex, dark);      // back
-        AddTri(verts, idx, nw, sw, apex, mid);       // left
+        bool up = apexY >= by;
+        AddTri(verts, idx, up ? se : sw, up ? sw : se, apex, bright);   // -Z side
+        AddTri(verts, idx, up ? ne : se, up ? se : ne, apex, mid);      // +X side
+        AddTri(verts, idx, up ? nw : ne, up ? ne : nw, apex, dark);     // +Z side
+        AddTri(verts, idx, up ? sw : nw, up ? nw : sw, apex, mid);      // -X side
     }
 
     /// <summary>Appends a triangle a→b→c with UVs tiled from a's local planar basis

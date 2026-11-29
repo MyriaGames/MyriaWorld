@@ -12,6 +12,25 @@ public sealed record AvatarSpec(string Model, string? Right = null, string? Left
         ? new Color((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF) : Color.White;
 }
 
+/// <summary>One kind of scenery prop: its model variants and target size.</summary>
+public sealed class SceneryKind
+{
+    public float? Height { get; init; }
+    public float? Width  { get; init; }
+    public List<string> Extras { get; init; } = [];
+    public List<string> Models { get; init; } = [];
+}
+
+/// <summary>models.json "scenery": props replacing the box trees, rocks and so on, and the buildings.</summary>
+public sealed class SceneryConfig
+{
+    public Dictionary<string, SceneryKind> Kinds { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, string> Buildings { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+    public float BuildingWidth { get; init; } = 11f;
+    public float Facing { get; init; }
+    public int HousesPerTownFace { get; init; }
+}
+
 /// <summary>Data/models/models.json: which model players (by class), NPCs and monsters use.</summary>
 public sealed class ModelConfig
 {
@@ -22,6 +41,7 @@ public sealed class ModelConfig
     public AvatarSpec? DefaultClass { get; init; }
     public List<string> Npcs { get; init; } = [];
     public Dictionary<string, AvatarSpec> Monsters { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+    public SceneryConfig Scenery { get; init; } = new();
 
     private static readonly JsonSerializerOptions Options = new()
     {
@@ -114,6 +134,23 @@ public sealed class ModelLibrary
         }
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[models] character {name}: {ex.Message}"); }
         return _characters[name] = model;
+    }
+
+    private readonly Dictionary<string, StaticModel?> _scenery = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>A scenery model by path under Data/models (e.g. <c>nature/Tree_1_A_Color1.gltf</c>,
+    /// <c>buildings/house.glb</c>) with its textures created, or null if missing/broken.</summary>
+    public StaticModel? Scenery(string relativePath)
+    {
+        if (_scenery.TryGetValue(relativePath, out var cached)) return cached;
+        StaticModel? model = null;
+        try
+        {
+            string path = Path.Combine(_root, relativePath);
+            if (File.Exists(path)) { model = StaticModel.Load(path); model.CreateTextures(_gd); }
+        }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[models] scenery {relativePath}: {ex.Message}"); }
+        return _scenery[relativePath] = model;
     }
 
     private (StaticModel Model, VertexPositionColorTexture[] Verts)? Prop(string? name)

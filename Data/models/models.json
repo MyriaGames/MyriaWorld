@@ -45,5 +45,26 @@
     "blighted_huntsman": { "model": "Ranger",           "left": "bow_withString",     "tint": "B0B890" },
     "goblin":            { "model": "Barbarian",        "right": "axe_1handed",       "scale": 0.7, "tint": "90C070" },
     "troll":             { "model": "Barbarian",        "right": "axe_2handed",       "scale": 1.5, "tint": "90A890" }
+  },
+  "scenery": {
+    "_comment": "Props replacing the box scenery (KayKit Forest Nature and Medieval Builder, CC0). height or width = target size in world units (85-115% at random on top); extras = smaller props scattered around each one; facing = extra yaw (degrees) so a building's front looks toward the plaza.",
+    "kinds": {
+      "tree":  { "height": 5.6, "extras": [ "bush", "grass" ], "models": [ "nature/Tree_1_A_Color1.gltf", "nature/Tree_1_B_Color1.gltf", "nature/Tree_1_C_Color1.gltf", "nature/Tree_2_A_Color1.gltf", "nature/Tree_2_B_Color1.gltf", "nature/Tree_2_C_Color1.gltf", "nature/Tree_3_A_Color1.gltf", "nature/Tree_3_B_Color1.gltf", "nature/Tree_4_A_Color1.gltf", "nature/Tree_4_B_Color1.gltf", "nature/Tree_4_C_Color1.gltf" ] },
+      "rock":  { "width": 1.4, "models": [ "nature/Rock_1_A_Color1.gltf", "nature/Rock_1_E_Color1.gltf", "nature/Rock_1_J_Color1.gltf", "nature/Rock_3_A_Color1.gltf", "nature/Rock_3_E_Color1.gltf", "nature/Rock_3_J_Color1.gltf" ] },
+      "bush":  { "width": 1.1, "models": [ "nature/Bush_1_A_Color1.gltf", "nature/Bush_1_C_Color1.gltf", "nature/Bush_2_A_Color1.gltf", "nature/Bush_2_C_Color1.gltf", "nature/Bush_4_A_Color1.gltf" ] },
+      "grass": { "height": 0.7, "models": [ "nature/Grass_1_A_Color1.gltf", "nature/Grass_2_A_Color1.gltf" ] },
+      "stump": { "height": 2.2, "models": [ "nature/Tree_Bare_1_A_Color1.gltf", "nature/Tree_Bare_2_A_Color1.gltf" ] },
+      "well":  { "width": 2.8, "models": [ "buildings/well.glb" ] },
+      "house": { "width": 10.5, "models": [ "buildings/house.glb", "buildings/mill.glb", "buildings/lumbermill.glb", "buildings/barracks.glb" ] }
+    },
+    "buildings": {
+      "Healer's House": "buildings/house.glb",
+      "Villager House": "buildings/house.glb",
+      "Smithy":         "buildings/lumbermill.glb",
+      "Trading Post":   "buildings/market.glb"
+    },
+    "buildingWidth": 11,
+    "facing": 0,
+    "housesPerTownFace": 2
   }
 }

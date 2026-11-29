@@ -44,6 +44,7 @@ public class WorldScreen : Screen
 
     // 3D models (Data/models, KayKit): null pieces fall back to the box meshes.
     private Myria.Mono.Models.ModelLibrary? _models;
+    private SceneryPlacer? _scenery;
     private Myria.Mono.Models.Avatar? _playerAvatar;
     private string? _playerAvatarClass;
     private readonly Dictionary<int, (Myria.Mono.Models.Avatar? Avatar, string Class, float NextSwing)> _otherAvatars = new();
@@ -290,8 +291,10 @@ public class WorldScreen : Screen
         _heights     = TerrainHeights.Build(_navMesh);
         _navRenderer = new NavMeshRenderer();
         _navRenderer.Build(gd, _navMesh, _heights);
+        _models = Myria.Mono.Models.ModelLibrary.TryLoad(gd);
+        _scenery = _models is null ? null : new SceneryPlacer(_models);
         _decorations = new WorldDecorations();
-        _decorations.Build(gd, _navMesh, _heights);
+        _decorations.Build(gd, _navMesh, _heights, _scenery);
         _paths = new WorldPaths();
         _paths.Build(gd, _navMesh, _heights);
         _spawnLayout = SpawnZoneLayout.Build(_navMesh,
@@ -320,7 +323,16 @@ public class WorldScreen : Screen
         _worldNpcs.AddRange(WorldNpc.SpawnAll(_navMesh, _buildings, _heights));
 
         BuildCharacterMesh();
-        _models = Myria.Mono.Models.ModelLibrary.TryLoad(gd);
+        if (_scenery != null)
+        {
+            // The buildings NPCs live in, then a few houses on town faces clear of NPCs and shrines.
+            _scenery.PlaceBuildings(_navMesh, _heights, _buildings);
+            var clear = _worldNpcs.Select(n => new Vector2(n.Position.X, n.Position.Z))
+                .Concat(_waypoints.Select(w => new Vector2(w.Position.X, w.Position.Z)))
+                .Concat(_buildings.Select(b => new Vector2(b.CenterX, b.CenterZ))).ToList();
+            _scenery.PlaceTownHouses(_navMesh, _heights, clear);
+            _scenery.Batch.Build(gd);
+        }
         ComputeSkillBarBounds();
 
         _questLogOverlay.Tracked   += q => _trackedQuest = q;
@@ -403,6 +415,7 @@ public class WorldScreen : Screen
         _minimapRenderer.Dispose();
         _worldMap.Dispose();
         _decorations.Dispose();
+        _scenery?.Batch.Dispose();
         _paths.Dispose();
         _spawnZones.Dispose();
     }
@@ -2051,6 +2064,7 @@ public class WorldScreen : Screen
 
         // World decorations (trees, rocks, pillars, etc.)
         _decorations.Draw(gd, _effect);
+        _scenery?.Batch.Draw(gd, _effect);
 
         // NPCs
         foreach (var npc in _npcs)
@@ -2320,7 +2334,7 @@ public class WorldScreen : Screen
             new(new Vector3(spot.X - hs, y, spot.Y + hs), gold),
             new(new Vector3(spot.X + hs, y, spot.Y + hs), gold),
         };
-        int[] idx = [0, 1, 2, 1, 3, 2];
+        int[] idx = [0, 2, 1, 1, 2, 3]   /* facing up */;
 
         _effect.World = Matrix.Identity;
         foreach (var pass in _effect.CurrentTechnique.Passes)

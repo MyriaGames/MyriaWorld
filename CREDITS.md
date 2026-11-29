@@ -8,6 +8,8 @@ Third-party assets and libraries shipped with the Myria MonoGame client.
 |---|---|---|---|
 | KayKit Adventurers Character Pack 2.0 (characters, animations, weapons) | Kay Lousberg, [kaylousberg.com](https://www.kaylousberg.com) | CC0 1.0 | `Data/models/characters`, `Data/models/animations`, `Data/models/weapons` |
 | KayKit Skeletons Character Pack 1.1 | Kay Lousberg, [kaylousberg.com](https://www.kaylousberg.com) | CC0 1.0 | `Data/models/characters/Skeleton_*`, `Data/models/weapons/Skeleton_*` |
+| KayKit Forest Nature Pack 1.0 (trees, bushes, rocks, grass) | Kay Lousberg, [kaylousberg.com](https://www.kaylousberg.com) | CC0 1.0 | `Data/models/nature` |
+| KayKit Medieval Builder Pack 1.0 (houses, market, mill, well…) | Kay Lousberg, [kaylousberg.com](https://www.kaylousberg.com) | CC0 1.0 | `Data/models/buildings` |
 
 Licence texts: `Data/models/KayKit_*_License.txt`.
 

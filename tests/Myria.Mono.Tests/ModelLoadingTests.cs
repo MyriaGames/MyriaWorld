@@ -55,6 +55,27 @@ public class ModelLoadingTests
     }
 
     [Fact]
+    public void EveryModelNamedInModelsJson_ExistsAndLoads()
+    {
+        var cfg = ModelConfig.Parse(System.IO.File.ReadAllText(File("models.json")));
+        var specs = cfg.Classes.Values.Concat(cfg.Monsters.Values).Append(cfg.ForClass(null)).ToList();
+        foreach (var model in specs.Select(s => s.Model).Concat(cfg.Npcs).Distinct())
+            Assert.True(SkinnedModel.Load(File("characters", model + ".glb")).VertexCount > 0, model);
+        foreach (var w in specs.SelectMany(s => new[] { s.Right, s.Left }).OfType<string>().Distinct())
+            Assert.NotEmpty(StaticModel.Load(File("weapons", w + ".gltf")).Positions);
+
+        var scenery = cfg.Scenery.Kinds.Values.SelectMany(k => k.Models).Concat(cfg.Scenery.Buildings.Values).Distinct().ToList();
+        Assert.NotEmpty(scenery);
+        foreach (var path in scenery)
+        {
+            var m = StaticModel.Load(File(path));
+            Assert.True(m.Size.Y > 0f, path);
+            Assert.All(m.Parts, p => Assert.NotEmpty(p.Indices));
+        }
+        Assert.All(cfg.Scenery.Kinds.Values.SelectMany(k => k.Extras), e => Assert.True(cfg.Scenery.Kinds.ContainsKey(e), e));
+    }
+
+    [Fact]
     public void Weapons_LoadAsStaticModels_WithTheirSideTexture()
     {
         var sword = StaticModel.Load(File("weapons", "sword_1handed.gltf"));

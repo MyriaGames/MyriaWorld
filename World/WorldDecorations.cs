@@ -21,10 +21,15 @@ public sealed class WorldDecorations : IDisposable
 
     // ── Public API ────────────────────────────────────────────────────────────
 
-    public void Build(GraphicsDevice gd, NavMesh mesh, float[] heights)
+    /// <summary>While building: the scenery models that replace box trees, rocks and the well
+    /// (null without Data/models: everything stays boxes).</summary>
+    private static SceneryPlacer? _scenery;
+
+    public void Build(GraphicsDevice gd, NavMesh mesh, float[] heights, SceneryPlacer? scenery = null)
     {
         _mesh    = mesh;
         _heights = heights;
+        _scenery = scenery;
 
         var verts = new List<VertexPositionColorTexture>();
         var idx   = new List<int>();
@@ -44,6 +49,7 @@ public sealed class WorldDecorations : IDisposable
 
         _mesh = null;
         _heights = [];
+        _scenery = null;
 
         if (verts.Count == 0) return;
 
@@ -263,6 +269,7 @@ public sealed class WorldDecorations : IDisposable
     {
         if (!TryGroundY(pos.X, pos.Z, out float gy)) return;
         pos = new Vector3(pos.X, gy, pos.Z);
+        if (_scenery?.Place("tree", pos, trunkH / 2.4f) == true) return;
 
         // Trunk
         MeshBuilder.AddBox(v, i,
@@ -289,6 +296,7 @@ public sealed class WorldDecorations : IDisposable
     {
         if (!TryGroundY(pos.X, pos.Z, out float gy)) return;
         pos = new Vector3(pos.X, gy, pos.Z);
+        if (_scenery?.Place("rock", pos, scale) == true) return;
 
         MeshBuilder.AddBox(v, i,
             pos + new Vector3(-0.62f * scale, 0f,            -0.50f * scale),
@@ -322,6 +330,7 @@ public sealed class WorldDecorations : IDisposable
     {
         if (!TryGroundY(pos.X, pos.Z, out float gy)) return;
         pos = new Vector3(pos.X, gy, pos.Z);
+        if (_scenery?.Place("stump", pos) == true) return;
 
         MeshBuilder.AddBox(v, i,
             pos + new Vector3(-0.42f, 0f,    -0.42f),
@@ -755,6 +764,7 @@ public sealed class WorldDecorations : IDisposable
     {
         if (!TryGroundY(pos.X, pos.Z, out float gy)) return;
         pos = new Vector3(pos.X, gy, pos.Z);
+        if (_scenery?.Place("well", pos, 1f, 0f) == true) return;
 
         // Stone ring wall — four corner posts
         const float r = 1.0f, wall = 0.25f, h = 0.9f;
