@@ -98,7 +98,7 @@ Recommended approach — keep it structurally scalable, not necessarily fast on 
 | NA1 | Position/state sync hub method | ✅ Done | Mono realm's own hub (`/hubs/world`, Myria.Server.MonoRealm), not `GameHub`: intents in, snapshots out at 10 Hz from a 20 Hz tick (P2). Protocol isolated in `Myria.Mono.Lib/Net/WorldProtocol.cs`. |
 | NA2 | Client-side interpolation | ✅ Done | `WorldReplica`: own movement predicted and corrected, monsters and other players smoothed toward their snapshot positions (P2/P3). |
 | NA3 | Server interest management (room/zone grouping) | ✅ Done | Per snapshot: monsters on the player's own navmesh face, other players within `WorldMessages.PlayerInterestRadius` (80 units) (P3). Spatial cells can replace the radius scan if player counts grow. |
-| NA4 | Spatial cell subdivision within zones (future) | ⬜ Not Started | Only needed once zones have many concurrent players; split interest groups further than room-level. |
+| NA4 | Spatial cell subdivision within zones | ✅ Done | 2026-11-29: Mono.Lib `Simulation/PlayerGrid`: players bucketed in 80-unit cells (`PlayerInterestRadius`), rebuilt only after someone moved, joined or left; `WorldSim.PlayersWithin(at, radius)` checks the cells around a point instead of every player. Used for the "other players" in each snapshot and the realm's say chat, so those no longer grow with the square of the player count. Same answers as the plain scan (`PlayerGridTests`, 300 random players, any radius, after moves). Monsters were already per face; shop stalls and guild doors are few. |
 
 ## Multiplayer Gameplay
 

@@ -88,12 +88,14 @@ public class LocalGameActionsTests
     [Fact]
     public void Buy_PaysAndAddsTheItem()
     {
-        _player.Money.TryAdd(1_000);
+        // The price comes from Lib's item data (rebalanced on v0.3), not a fixed number.
+        long price = ItemFactory.CreateItem(Sword)!.BuyPrice;
+        _player.Money.TryAdd(price + 650);
 
         var r = Run(Actions.BuyAsync(Smith, Sword, 1));
 
         Assert.True(r.Success);
-        Assert.Equal(350, r.TotalCost);
+        Assert.Equal(price, r.TotalCost);
         Assert.Equal(650, _player.Money.Balance.BronzeTotal);
         Assert.Contains(_player.Inventory.Items, i => i.Id == Sword);
     }
