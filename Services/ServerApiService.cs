@@ -59,6 +59,8 @@ public enum AuthResult
     ValidationError,
     PasswordChangeRequired,
     TooManyAttempts,
+    /// <summary>The server refuses this client version (426): restart the game to update it.</summary>
+    Outdated,
     ServerError,
 }
 
@@ -152,10 +154,36 @@ public static class ServerApiService
         }
     };
 
-    private static HttpClient CreateClient(HttpMessageHandler handler) =>
+    // Every request says which client and version it comes from: servers refuse versions older than
+    // themselves with 426 (Myria.Server.*'s ClientVersionGate). "mono" tells the shared Auth server
+    // this is Myria World, whose version line is the Mono realm's, not the WPF client's.
+    public const string ClientVersionHeader = "X-Myria-Client-Version";
+    public const string ClientKindHeader    = "X-Myria-Client";
+    public const string ClientKind          = "mono";
+    public static string ClientVersion { get; } = ReadClientVersion();
+
+    private static string ReadClientVersion()
+    {
+        var v = typeof(ServerApiService).Assembly.GetName().Version ?? new Version(0, 0, 0);
+        return $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
+    }
+
+    /// <summary>The client headers on any request (also used for the hub connection).</summary>
+    public static void AddClientHeaders(IDictionary<string, string> headers)
+    {
+        headers[ClientVersionHeader] = ClientVersion;
+        headers[ClientKindHeader]    = ClientKind;
+    }
+
+    private static HttpClient CreateClient(HttpMessageHandler handler)
+    {
         // Short enough that a mistyped address fails visibly instead of leaving the login
         // screen spinning for the default 100 s.
-        new(handler) { Timeout = TimeSpan.FromSeconds(15) };
+        var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
+        client.DefaultRequestHeaders.Add(ClientVersionHeader, ClientVersion);
+        client.DefaultRequestHeaders.Add(ClientKindHeader, ClientKind);
+        return client;
+    }
 
     /// <summary>Tests only: swap the transport and reset auth state.</summary>
     internal static void UseHandlerForTests(HttpMessageHandler handler)
@@ -302,6 +330,13 @@ public static class ServerApiService
                 }
                 SetToken(result.Token, string.IsNullOrEmpty(result.Username) ? username : result.Username);
                 return AuthResult.Success;
+            }
+
+            if (resp.StatusCode == HttpStatusCode.UpgradeRequired)
+            {
+                // The server's own plain-text "please update" explanation.
+                LastError = (await resp.Content.ReadAsStringAsync().ConfigureAwait(false)).Trim();
+                return AuthResult.Outdated;
             }
 
             var (code, message) = await ReadErrorAsync(resp).ConfigureAwait(false);

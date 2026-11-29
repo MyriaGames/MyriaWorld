@@ -26,6 +26,8 @@ public static class RealmWorldConnection
     /// <summary>Error codes besides <see cref="EnterWorldErrors"/>'.</summary>
     public const string NotConnected = "not_connected";
     public const string Unreachable  = "unreachable";
+    /// <summary>The realm refuses this client version (426).</summary>
+    public const string Outdated     = "outdated";
 
     public static async Task<EnterOutcome> EnterAsync(string characterName)
     {
@@ -38,6 +40,7 @@ public static class RealmWorldConnection
             .WithUrl(uri, o =>
             {
                 o.AccessTokenProvider = () => Task.FromResult<string?>(token);
+                ServerApiService.AddClientHeaders(o.Headers);
                 o.HttpMessageHandlerFactory = _ => ServerApiService.CreateHttpMessageHandler();
                 o.WebSocketConfiguration = ws => ws.RemoteCertificateValidationCallback = (_, cert, _, errors) =>
                     TrustedServerCertStore.IsAcceptable(uri.Authority, uri.Host,
@@ -52,6 +55,11 @@ public static class RealmWorldConnection
             if (entered.Ok) return new EnterOutcome(new OnlineSession(connection, entered, characterName), null);
             await connection.DisposeAsync();
             return new EnterOutcome(null, entered.Error);
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.UpgradeRequired)
+        {
+            await connection.DisposeAsync();
+            return new EnterOutcome(null, Outdated);
         }
         catch (Exception ex)
         {

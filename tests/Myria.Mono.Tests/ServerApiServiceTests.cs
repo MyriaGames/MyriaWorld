@@ -65,6 +65,28 @@ public class ServerApiServiceTests : IDisposable
     // ── Login / Register ──────────────────────────────────────────────────────
 
     [Fact]
+    public async Task EveryRequest_SaysItIsMyriaWorld_AndItsVersion()
+    {
+        _handler.Respond(HttpStatusCode.OK, """{"token":"jwt-123","username":"Alice"}""");
+        await ServerApiService.LoginAsync("alice", "secret");
+
+        var req = Assert.Single(_handler.Requests);
+        Assert.Equal("mono", Assert.Single(req.Headers.GetValues(ServerApiService.ClientKindHeader)));
+        string version = Assert.Single(req.Headers.GetValues(ServerApiService.ClientVersionHeader));
+        Assert.Matches(@"^\d+\.\d+\.\d+$", version);   // major.minor.patch, as the servers compare it
+    }
+
+    [Fact]
+    public async Task UpgradeRequired_IsOutdated_WithTheServersExplanation()
+    {
+        _handler.Respond(HttpStatusCode.UpgradeRequired, "Your Myria World is out of date - this realm needs version 0.3.5 or newer.");
+
+        Assert.Equal(AuthResult.Outdated, await ServerApiService.LoginAsync("alice", "secret"));
+        Assert.False(ServerApiService.IsLoggedIn);
+        Assert.Contains("0.3.5", ServerApiService.LastError);
+    }
+
+    [Fact]
     public async Task Login_Success_StoresTokenAndPostsCredentials()
     {
         _handler.Respond(HttpStatusCode.OK, """{"token":"jwt-123","username":"Alice","expiresAt":"2030-01-01T00:00:00Z"}""");
@@ -404,7 +426,8 @@ public class ServerApiServiceTests : IDisposable
 
     // ── Stub transport ────────────────────────────────────────────────────────
 
-    private sealed record CapturedRequest(HttpMethod Method, string Uri, string Body, string? Authorization);
+    private sealed record CapturedRequest(HttpMethod Method, string Uri, string Body, string? Authorization,
+                                          System.Net.Http.Headers.HttpRequestHeaders Headers);
 
     /// <summary>Answers per exact URL via <see cref="Route"/>, otherwise with the
     /// <see cref="Respond"/>/<see cref="Throw"/> default.</summary>
@@ -427,7 +450,7 @@ public class ServerApiServiceTests : IDisposable
             string url = request.RequestUri!.ToString();
             string body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct);
             lock (Requests)
-                Requests.Add(new CapturedRequest(request.Method, url, body, request.Headers.Authorization?.ToString()));
+                Requests.Add(new CapturedRequest(request.Method, url, body, request.Headers.Authorization?.ToString(), request.Headers));
 
             var (status, respBody, ex) = _routes.TryGetValue(url, out var route) ? route : (_status, _body, _throw);
             if (ex is not null) throw ex;

@@ -301,6 +301,7 @@
   "mono.login.password_change_required": "A password change is required before you can log in. This client cannot do that yet.",
   "mono.login.too_many_attempts": "Too many failed attempts. Please wait a few minutes and try again.",
   "mono.login.server_unreachable": "Could not reach the server.",
+  "mono.login.outdated": "Your Myria World is out of date. Close the game and start it again to install the update.",
   "mono.mainmenu.logout": "Logout",
   "mono.mainmenu.logged_in_as": "Logged in as {0}",
   "mono.mainmenu.select_realm": "Select Realm",

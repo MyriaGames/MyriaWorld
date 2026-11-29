@@ -348,6 +348,10 @@ public partial class LoginScreen : Screen
             case AuthResult.TooManyAttempts:
                 _generalMsg = L("mono.login.too_many_attempts");
                 break;
+            case AuthResult.Outdated:
+                _generalMsg = L("mono.login.outdated");
+                _detailMsg  = server;
+                break;
             default:
                 _generalMsg = L("mono.login.server_unreachable");
                 _detailMsg  = server;

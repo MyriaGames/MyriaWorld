@@ -131,6 +131,7 @@ public class LoadingScreen : Screen
                     Lib.Net.EnterWorldErrors.Banned         => "mono.online.err.banned",
                     Lib.Net.EnterWorldErrors.NotFound       => "mono.online.enter.not_found",
                     Lib.Net.EnterWorldErrors.AlreadyInWorld => "mono.online.enter.already_in_world",
+                    RealmWorldConnection.Outdated           => "mono.login.outdated",
                     _                                       => "mono.online.enter.failed",
                 });
                 _failed = true;

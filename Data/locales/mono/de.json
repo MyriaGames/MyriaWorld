@@ -301,6 +301,7 @@
   "mono.login.password_change_required": "Vor der Anmeldung ist eine Passwortänderung nötig. Dieser Client kann das noch nicht.",
   "mono.login.too_many_attempts": "Zu viele Fehlversuche. Bitte warte ein paar Minuten und versuche es erneut.",
   "mono.login.server_unreachable": "Server nicht erreichbar.",
+  "mono.login.outdated": "Dein Myria World ist veraltet. Schließe das Spiel und starte es neu, um das Update zu installieren.",
   "mono.mainmenu.logout": "Abmelden",
   "mono.mainmenu.logged_in_as": "Angemeldet als {0}",
   "mono.mainmenu.select_realm": "Realm wählen",
