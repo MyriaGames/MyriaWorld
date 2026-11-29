@@ -3,8 +3,10 @@ using Microsoft.Xna.Framework.Audio;
 namespace Myria.Mono.Services;
 
 /// <summary>
-/// Generates all game sounds procedurally from PCM data (no external audio files required).
+/// Game sounds: the files of Data/audio/audio.json (Kenney RPG Audio, several variants per sound,
+/// one picked at random), and for every sound without files a tone generated from PCM data.
 /// Call Init() once on the main thread after MonoGame starts, then Play() / SetAmbientZone() anywhere.
+/// Init also starts <see cref="MusicPlayer"/>.
 /// </summary>
 public static class AudioService
 {
@@ -14,10 +16,13 @@ public static class AudioService
     {
         Footstep, Hit, SkillCast, MonsterDeath,
         LevelUp, QuestAccept, QuestComplete, PickUp,
-        EnterDungeon, OpenMenu
+        EnterDungeon, OpenMenu,
+        Coins, CloseMenu, Equip, DoorOpen, DoorClose, GatherOre, GatherWood, GatherHerb, DrawWeapon, PlayerHurt
     }
 
     private static readonly Dictionary<Sfx, SoundEffect>    _sfx       = new();
+    private static readonly Dictionary<Sfx, List<SoundEffect>> _files  = new();
+    private static readonly Random _rng = new();
     private static readonly Dictionary<string, SoundEffect>  _ambientSfx = new();
     private static SoundEffectInstance? _ambientInst;
     private static string               _ambientZone = "";
@@ -104,6 +109,22 @@ public static class AudioService
             _sfx[Sfx.PickUp]      = Sfx_(PickUp());
             _sfx[Sfx.EnterDungeon]= Sfx_(EnterDungeon());
             _sfx[Sfx.OpenMenu]    = Sfx_(MenuOpen());
+            _sfx[Sfx.PlayerHurt]  = Sfx_(Hit());
+
+            // Files override the generated tones (variants picked at random).
+            var cfg = AudioConfig.Load();
+            foreach (var (name, files) in cfg.Sfx)
+            {
+                if (!Enum.TryParse<Sfx>(name, true, out var id)) continue;
+                var loaded = new List<SoundEffect>();
+                foreach (var f in files)
+                {
+                    string path = Path.Combine(AudioConfig.Root, "sfx", f);
+                    try { if (File.Exists(path)) loaded.Add(AudioDecoders.LoadEffect(path)); } catch { }
+                }
+                if (loaded.Count > 0) _files[id] = loaded;
+            }
+            MusicPlayer.Init(cfg);
 
             _ambientSfx["grass"]   = Sfx_(AmbientOutdoor());
             _ambientSfx["forest"]  = Sfx_(AmbientForest());
@@ -121,7 +142,9 @@ public static class AudioService
         if (!_ready) return;
         float effective = EffectiveVolume(volume);
         if (effective <= 0f) return;
-        if (_sfx.TryGetValue(id, out var sfx))
+        if (_files.TryGetValue(id, out var variants))
+            variants[_rng.Next(variants.Count)].Play(Math.Min(effective, 1f), Math.Clamp(pitch, -1f, 1f), 0f);
+        else if (_sfx.TryGetValue(id, out var sfx))
             sfx.Play(Math.Min(effective, 1f), Math.Clamp(pitch, -1f, 1f), 0f);
     }
 
@@ -149,7 +172,9 @@ public static class AudioService
         foreach (var s in _sfx.Values)     s.Dispose();
         foreach (var s in _ambientSfx.Values) s.Dispose();
         foreach (var s in _voiceCache.Values) s?.Dispose();
-        _sfx.Clear(); _ambientSfx.Clear(); _voiceCache.Clear();
+        foreach (var s in _files.Values.SelectMany(v => v)) s.Dispose();
+        _sfx.Clear(); _ambientSfx.Clear(); _voiceCache.Clear(); _files.Clear();
+        MusicPlayer.Dispose();
         _ready = false;
     }
 

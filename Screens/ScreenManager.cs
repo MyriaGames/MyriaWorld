@@ -15,6 +15,8 @@ public class ScreenManager
     public GraphicsDevice GraphicsDevice { get; }
     public ContentManager Content        { get; }
     public GameWindow     Window         { get; }
+    /// <summary>The screen being shown.</summary>
+    public Screen?        Current        => _current;
 
     public ScreenManager(GraphicsDevice gd, ContentManager content, GameWindow window)
     {

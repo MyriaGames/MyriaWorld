@@ -13,6 +13,17 @@ Third-party assets and libraries shipped with the Myria MonoGame client.
 
 Licence texts: `Data/models/KayKit_*_License.txt`.
 
+## Sound and music (CC0, no attribution required)
+
+| Asset | Author | Licence | Where |
+|---|---|---|---|
+| RPG Audio (footsteps, hits, coins, books, doors, cloth…) | Kenney, [kenney.nl](https://kenney.nl/assets/rpg-audio) | CC0 1.0 | `Data/audio/sfx`, licence `Data/audio/Kenney_RPG_Audio_License.txt` |
+| 15 Melodic RPG Chiptunes (11 of them) | Aureolus_Omicron, [OpenGameArt](https://opengameart.org/content/15-melodic-rpg-chiptunes) | CC0 1.0 | `Data/audio/music/rpgchip*.ogg` |
+| Town Theme RPG | cynicmusic, [OpenGameArt](https://opengameart.org/content/town-theme-rpg) | CC0 1.0 | `Data/audio/music/town_theme_rpg.mp3` |
+| RPG Battle Loop | iamoneabe, [OpenGameArt](https://opengameart.org/content/rpg-battle-loop) | CC0 1.0 | `Data/audio/music/rpg_battle_loop.mp3` |
+
+Which sound and track plays when: `Data/audio/audio.json`.
+
 ## Fonts (SIL Open Font License 1.1)
 
 | Font | Authors | Where |
@@ -26,6 +37,8 @@ Licence texts: `Data/models/KayKit_*_License.txt`.
 |---|---|
 | [MonoGame](https://monogame.net) | Ms-PL |
 | [SharpGLTF](https://github.com/vpenades/SharpGLTF) (glTF loading) | MIT |
+| [NVorbis](https://github.com/NVorbis/NVorbis) (OGG decoding, comes with MonoGame) | MIT |
+| [NLayer](https://github.com/naudio/NLayer) (MP3 decoding) | MIT |
 | Microsoft.AspNetCore.SignalR.Client | MIT |
 
 ## Item icons

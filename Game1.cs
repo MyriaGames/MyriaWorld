@@ -48,6 +48,7 @@ public class Game1 : Game
         WorldDataService.ReloadLocale(SettingsService.Current.Language);
 
         AudioService.SetVolume(SettingsService.Current.MasterVolume, SettingsService.Current.Muted);
+        MusicPlayer.Volume = SettingsService.Current.MusicVolume;
 
         ServerApiService.AuthBaseUrl = ServerApiService.ResolveAuthBaseUrl(SettingsService.Current.ServerAddress);
 
@@ -72,6 +73,9 @@ public class Game1 : Game
         if (_handledCrash) { _screenManager.Update(gameTime); base.Update(gameTime); return; }
         try { _screenManager.Update(gameTime); }
         catch (Exception ex) { HandleCrash("Update", ex); }
+        // Music: the world picks its own (town, field, battle…); every other screen is the menu.
+        if (_screenManager.Current is not WorldScreen) MusicPlayer.SetContext("menu");
+        MusicPlayer.Update((float)gameTime.ElapsedGameTime.TotalSeconds);
         base.Update(gameTime);
     }
 

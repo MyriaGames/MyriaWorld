@@ -31,6 +31,7 @@
     <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="10.0.15" />
     <PackageReference Include="MonoGame.Framework.DesktopGL" Version="3.8.*" />
     <PackageReference Include="MonoGame.Content.Builder.Task" Version="3.8.*" />
+    <PackageReference Include="NLayer" Version="1.16.0" />
     <PackageReference Include="SharpGLTF.Core" Version="1.0.7" />
   </ItemGroup>
   <ItemGroup>
@@ -79,6 +80,10 @@
     </Content>
     <!-- 3D models (KayKit, CC0; see CREDITS.md) and which entity uses which (Data/models/models.json). -->
     <Content Include="Data\models\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <!-- Sounds (Kenney RPG Audio) and music (CC0, see CREDITS.md); which plays when: Data/audio/audio.json. -->
+    <Content Include="Data\audio\**\*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>

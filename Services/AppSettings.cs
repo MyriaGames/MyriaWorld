@@ -12,6 +12,8 @@ public class AppSettings
     /// <summary>0..1 master volume multiplier applied on top of every AudioService.Play() call.</summary>
     public float MasterVolume { get; set; } = 1f;
     public bool  Muted        { get; set; } = false;
+    /// <summary>0..1 music volume, on top of the master volume.</summary>
+    public float MusicVolume  { get; set; } = 0.8f;
 
     /// <summary>Auth server address as the player typed it on the login screen. Empty = the
     /// official server (ServerApiService.DefaultAuthBaseUrl). Resolved via

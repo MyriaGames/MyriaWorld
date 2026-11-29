@@ -1,0 +1,30 @@
+{
+  "_comment": "Sound files for AudioService (Data/audio/sfx, Kenney RPG Audio, CC0) and the music playlists for MusicPlayer (Data/audio/music; CC0, see CREDITS.md). A sound lists variants, one picked at random per play; a sound without files keeps its generated tone. Music contexts: menu, town, field, dungeon, interior, battle, death (played once).",
+  "musicVolume": 0.45,
+  "sfx": {
+    "Footstep":     [ "footstep00.ogg", "footstep01.ogg", "footstep02.ogg", "footstep03.ogg", "footstep04.ogg", "footstep05.ogg", "footstep06.ogg", "footstep07.ogg", "footstep08.ogg", "footstep09.ogg" ],
+    "Hit":          [ "knifeSlice.ogg", "knifeSlice2.ogg", "chop.ogg" ],
+    "PickUp":       [ "handleSmallLeather.ogg", "handleSmallLeather2.ogg", "dropLeather.ogg" ],
+    "Coins":        [ "handleCoins.ogg", "handleCoins2.ogg" ],
+    "QuestAccept":  [ "bookOpen.ogg" ],
+    "OpenMenu":     [ "bookFlip1.ogg", "bookFlip2.ogg" ],
+    "CloseMenu":    [ "bookClose.ogg" ],
+    "Equip":        [ "clothBelt.ogg", "clothBelt2.ogg", "beltHandle1.ogg", "beltHandle2.ogg" ],
+    "EnterDungeon": [ "doorOpen_1.ogg", "doorOpen_2.ogg" ],
+    "DoorOpen":     [ "doorOpen_1.ogg", "doorOpen_2.ogg" ],
+    "DoorClose":    [ "doorClose_1.ogg", "doorClose_2.ogg" ],
+    "GatherOre":    [ "metalPot1.ogg", "metalPot2.ogg", "metalClick.ogg" ],
+    "GatherWood":   [ "chop.ogg" ],
+    "GatherHerb":   [ "cloth1.ogg", "cloth2.ogg", "cloth3.ogg" ],
+    "DrawWeapon":   [ "drawKnife1.ogg", "drawKnife2.ogg" ]
+  },
+  "music": {
+    "menu":     [ "rpgchip01_title_screen.ogg" ],
+    "town":     [ "town_theme_rpg.mp3", "rpgchip03_town.ogg" ],
+    "field":    [ "rpgchip05_pavane.ogg", "rpgchip02_bittersweet_story.ogg", "rpgchip08_castle_on_the_mountain.ogg" ],
+    "dungeon":  [ "rpgchip06_dungeon.ogg", "rpgchip07_the_shrine_of_mysteries.ogg" ],
+    "interior": [ "rpgchip04_in_the_royal_court.ogg" ],
+    "battle":   [ "rpg_battle_loop.mp3", "rpgchip13_battle_1.ogg", "rpgchip14_battle_2.ogg" ],
+    "death":    [ "rpgchip15_game_over.ogg" ]
+  }
+}

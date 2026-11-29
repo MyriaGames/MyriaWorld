@@ -11,7 +11,7 @@ public class SettingsScreen : Screen
 {
     // ── Layout ────────────────────────────────────────────────────────────────
     private int _sw, _sh;
-    private const int PanW = 580, PanH = 630;
+    private const int PanW = 580, PanH = 690;
     private int _px, _py;
 
     // ── Working copy of settings (committed on Apply) ─────────────────────────
@@ -19,6 +19,7 @@ public class SettingsScreen : Screen
     private int    _resIdx;
     private string _language = "en";
     private float  _masterVolume = 1f;
+    private float  _musicVolume = 0.8f;
     private bool   _muted;
 
     // ── Feedback flash ────────────────────────────────────────────────────────
@@ -43,6 +44,7 @@ public class SettingsScreen : Screen
         _resIdx       = SettingsService.Current.ResolutionIndex;
         _language     = SettingsService.Current.Language;
         _masterVolume = SettingsService.Current.MasterVolume;
+        _musicVolume  = SettingsService.Current.MusicVolume;
         _muted        = SettingsService.Current.Muted;
     }
 
@@ -53,6 +55,7 @@ public class SettingsScreen : Screen
         _prevMouse    = Mouse.GetState();
         _language     = SettingsService.Current.Language;
         _masterVolume = SettingsService.Current.MasterVolume;
+        _musicVolume  = SettingsService.Current.MusicVolume;
         _muted        = SettingsService.Current.Muted;
     }
 
@@ -109,6 +112,10 @@ public class SettingsScreen : Screen
                 _masterVolume = MathF.Round(Math.Max(0f, _masterVolume - 0.1f), 2);
             if (VolumeRightRect().Contains(pos))
                 _masterVolume = MathF.Round(Math.Min(1f, _masterVolume + 0.1f), 2);
+            if (MusicLeftRect().Contains(pos))
+                _musicVolume = MathF.Round(Math.Max(0f, _musicVolume - 0.1f), 2);
+            if (MusicRightRect().Contains(pos))
+                _musicVolume = MathF.Round(Math.Min(1f, _musicVolume + 0.1f), 2);
 
             // Mute toggle
             if (MuteToggleRect().Contains(pos))
@@ -204,6 +211,17 @@ public class SettingsScreen : Screen
             Theme.Foreground);
         cy += RowH + RowGap;
 
+        // Music volume row
+        DrawRowLabel(sb, WorldDataService.Localize("mono.settings.music_volume"), cy);
+        DrawArrowButton(sb, MusicLeftRect(),  "<", _musicVolume > 0f);
+        DrawArrowButton(sb, MusicRightRect(), ">", _musicVolume < 1f);
+        string musLabel = $"{(int)MathF.Round(_musicVolume * 100)}%";
+        var mvSz = Assets.FontNormal.MeasureString(musLabel);
+        Gfx.Text(sb, Assets.FontNormal, musLabel,
+            new Vector2(_px + 190 + (240 - mvSz.X) / 2f, cy + (RowH - mvSz.Y) / 2f),
+            Theme.Foreground);
+        cy += RowH + RowGap;
+
         // Mute row
         DrawRowLabel(sb, WorldDataService.Localize("mono.settings.mute"), cy);
         var muteR = MuteToggleRect();
@@ -276,7 +294,8 @@ public class SettingsScreen : Screen
     private int Row3Y => Row2Y + RowH + RowGap + 12 + 24;
     private int AudioHeaderY => Row3Y + RowH + RowGap + 12;
     private int VolumeRowY   => AudioHeaderY + 24;
-    private int MuteRowY     => VolumeRowY + RowH + RowGap;
+    private int MusicRowY    => VolumeRowY + RowH + RowGap;
+    private int MuteRowY     => MusicRowY + RowH + RowGap;
 
     private Rectangle FullscreenToggleRect() =>
         new(_px + PanW - 110, Row0Y + (RowH - 36) / 2, 90, 36);
@@ -295,6 +314,8 @@ public class SettingsScreen : Screen
 
     private Rectangle VolumeLeftRect()  => new(_px + 186, VolumeRowY + (RowH - 36) / 2, 36, 36);
     private Rectangle VolumeRightRect() => new(_px + 430, VolumeRowY + (RowH - 36) / 2, 36, 36);
+    private Rectangle MusicLeftRect()   => new(_px + 186, MusicRowY + (RowH - 36) / 2, 36, 36);
+    private Rectangle MusicRightRect()  => new(_px + 430, MusicRowY + (RowH - 36) / 2, 36, 36);
 
     private Rectangle MuteToggleRect() =>
         new(_px + PanW - 110, MuteRowY + (RowH - 36) / 2, 90, 36);
@@ -312,10 +333,12 @@ public class SettingsScreen : Screen
         SettingsService.Current.Language        = _language;
         SettingsService.Current.MasterVolume    = _masterVolume;
         SettingsService.Current.Muted           = _muted;
+        SettingsService.Current.MusicVolume     = _musicVolume;
         SettingsService.Save();
         SettingsService.Apply();
         if (languageChanged) WorldDataService.ReloadLocale(_language);
         AudioService.SetVolume(_masterVolume, _muted);
+        MusicPlayer.Volume = _musicVolume;
 
         // Panel position changes after resolution flip — recompute
         Reposition();

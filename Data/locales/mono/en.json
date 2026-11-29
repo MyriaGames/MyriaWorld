@@ -16,6 +16,7 @@
   "mono.settings.section.language": "Language",
   "mono.settings.section.audio": "Audio",
   "mono.settings.master_volume": "Master Volume",
+  "mono.settings.music_volume": "Music Volume",
   "mono.settings.mute": "Mute",
   "mono.settings.apply": "Apply & Save",
   "mono.settings.back": "Back",

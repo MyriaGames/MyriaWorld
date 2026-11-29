@@ -479,6 +479,7 @@ public class WorldScreen : Screen
         // Online, monsters arrive with snapshots after a face change: refresh the list every frame.
         if (Online) _monsters = GetOrSpawnMonsters(_currentFace);
         UpdateAvatars(dt);
+        UpdateMusic(dt);
         if (_simPlayer.Position != posBefore && _footstepTimer <= 0f)
         {
             float pitch = _currentTerrain is "dungeon" or "cave" ? -0.3f : 0f;
@@ -601,6 +602,7 @@ public class WorldScreen : Screen
             if (GuildDoorAction() is { } door)
             {
                 if (door) _remote!.EnterGuildHall(); else _remote!.LeaveGuildHall();
+                AudioService.Play(door ? Sfx.DoorOpen : Sfx.DoorClose, 0.6f);
                 _prevMouse = ms; _prevKb = kb; return;
             }
 
@@ -673,6 +675,7 @@ public class WorldScreen : Screen
         if (KeyBinding.WasJustPressed(kb, _prevKb, kbb.ToggleInventory) || WasKeyJustPressed(kb, Keys.B))
         {
             _showInventory = !_showInventory;
+            AudioService.Play(_showInventory ? Sfx.OpenMenu : Sfx.CloseMenu, 0.5f);
             _inventoryWindow.Reset();
         }
 
@@ -988,7 +991,7 @@ public class WorldScreen : Screen
                 if (line.Code is ChatCodes.ShopRefused or ChatCodes.ShopOpened) _shopRequested = false;
                 if (line.Code == ChatCodes.ShopRefused && _remote?.MyShop is null) _ownShopOpen = false;
                 _chat.Add(LF($"mono.chat.{line.Code}", args), ChatSystemColor);
-                if (line.Code is ChatCodes.TradeDone or ChatCodes.ShopBought or ChatCodes.ShopSold) AudioService.Play(Sfx.PickUp, 0.6f);
+                if (line.Code is ChatCodes.TradeDone or ChatCodes.ShopBought or ChatCodes.ShopSold) AudioService.Play(Sfx.Coins, 0.6f);
                 break;
             case ChatChannels.Party:
                 _chat.Add(LF("mono.chat.line_party", from, line.Text), new Color(120, 180, 255));
@@ -1509,6 +1512,29 @@ public class WorldScreen : Screen
         }
     }
 
+    private float _battleMusicHold;
+
+    /// <summary>Picks the music for where the player is: battle while a monster is after them (and
+    /// a few seconds after), the death tune while dead, otherwise by place (town, dungeon, hall, field).</summary>
+    private void UpdateMusic(float dt)
+    {
+        bool fighting = _monsters.Any(m => m.IsAlive && TargetOf(m) is { } who
+                                          && string.Equals(who, _player.Name, StringComparison.OrdinalIgnoreCase));
+        _battleMusicHold = fighting ? 6f : Math.Max(0f, _battleMusicHold - dt);
+        string ctx = _isDead               ? "death"
+                   : _battleMusicHold > 0f ? "battle"
+                   : Indoors               ? "interior"
+                   : _currentTerrain switch
+                     {
+                         "city"              => "town",
+                         "cave" or "dungeon" => "dungeon",
+                         _                   => "field",
+                     };
+        MusicPlayer.SetContext(ctx);
+    }
+
+    private static string PlayCoins(string text) { AudioService.Play(Sfx.Coins, 0.6f); return text; }
+
     /// <summary>Creates the models on first sight and advances their animations (player, other
     /// players, monsters, NPCs). Without Data/models nothing happens and the boxes are drawn.</summary>
     private void UpdateAvatars(float dt)
@@ -1584,12 +1610,14 @@ public class WorldScreen : Screen
             switch (e)
             {
                 case MonsterDamagedEvent d when d.Source == DamageSource.AutoAttack:
+                    AudioService.Play(Sfx.Hit, d.Crit ? 0.7f : 0.5f, d.Crit ? -0.2f : (Random.Shared.NextSingle() - 0.5f) * 0.2f);
                     _playerAvatar?.Attack();
                     ViewOf(d.Monster).Avatar?.Hit();
                     AddFloatText(d.Crit ? LF("mono.world.crit", d.Damage) : $"-{d.Damage}",
                                  d.Crit ? new Color(255, 200, 60) : new Color(220, 120, 80));
                     break;
                 case MonsterDamagedEvent d when d.Source == DamageSource.Skill:
+                    AudioService.Play(Sfx.Hit, 0.55f, -0.1f);
                     ViewOf(d.Monster).Avatar?.Hit();
                     AddFloatText($"-{d.Damage}", new Color(220, 80, 80));
                     break;
@@ -1625,9 +1653,11 @@ public class WorldScreen : Screen
                     AudioService.Play(Sfx.SkillCast, 0.55f);
                     break;
                 case MonsterKilledEvent k:
+                    AudioService.Play(Sfx.MonsterDeath, 0.5f);
                     PresentKill(KillSummary.From(k));
                     break;
                 case RemoteKillEvent rk:
+                    AudioService.Play(Sfx.MonsterDeath, 0.5f);
                     PresentKill(rk.Summary);
                     break;
                 case WaypointDiscoveredEvent wd:
@@ -1647,6 +1677,7 @@ public class WorldScreen : Screen
                     LeaveOnline(dc.Reason);
                     return;
                 case PlayerHitEvent hit:
+                    AudioService.Play(Sfx.PlayerHurt, 0.45f);
                     ViewOf(hit.Monster).Avatar?.Attack();
                     _playerAvatar?.Hit();
                     AddFloatText(LF("mono.world.dmg_hp", hit.Damage), new Color(200, 80, 60));
@@ -1807,6 +1838,12 @@ public class WorldScreen : Screen
             if (r.Success)
             {
                 node.TryConsume(); // the node's visual charges are client-side presentation
+                AudioService.Play(node.Type switch
+                {
+                    GatheringType.Ore  => Sfx.GatherOre,
+                    GatheringType.Tree => Sfx.GatherWood,
+                    _                  => Sfx.GatherHerb,
+                }, 0.6f);
                 AddFloatText($"+ {node.Label}", new Color(120, 200, 120));
                 return;
             }
@@ -3124,7 +3161,10 @@ public class WorldScreen : Screen
 
         string name = WorldDataService.Localize(template.Name);
         _runner.Run(_actions.AcceptQuestAsync(template.Id), r =>
-            NpcFeedback(r.Success ? LF("mono.world.quest_accepted", name) : L("mono.world.quest_not_acceptable"), 3f));
+        {
+            if (r.Success) AudioService.Play(Sfx.QuestAccept, 0.7f);
+            NpcFeedback(r.Success ? LF("mono.world.quest_accepted", name) : L("mono.world.quest_not_acceptable"), 3f);
+        });
     }
 
     /// <summary>Mirrors Console's OfferQuestReturns / Wpf's ExecuteQuestAction return branch.
@@ -3134,6 +3174,7 @@ public class WorldScreen : Screen
         string name = WorldDataService.Localize(active.Name);
         _runner.Run(_actions.TurnInQuestAsync(active.Id), r =>
         {
+            if (r.Success) AudioService.Play(Sfx.QuestComplete, 0.7f);
             NpcFeedback(r.Success ? LF("mono.world.quest_turned_in", name)
                       : r.Reason == "objectives_not_met" ? L("mono.world.quest_not_done")
                       : L("mono.world.quest_not_acceptable"), 3f);
@@ -3161,7 +3202,7 @@ public class WorldScreen : Screen
             && new Rectangle(dx, py + 300, 120, 36).Contains(pos))
         {
             _runner.Run(_actions.BuyAsync(_npcDialog.Data.Id, items[_shopItemIdx].Id, 1), r =>
-                NpcFeedback(r.Success ? L("mono.world.purchased") : r.Reason switch
+                NpcFeedback(r.Success ? PlayCoins(L("mono.world.purchased")) : r.Reason switch
                 {
                     "not_enough_money" => L("mono.world.not_enough_money"),
                     "inventory_full"   => L("mono.world.inventory_full"),
@@ -3200,8 +3241,8 @@ public class WorldScreen : Screen
                 _runner.Run(_actions.SellAsync(_npcDialog!.Data.Id, itemRef, qty), r =>
                 {
                     NpcFeedback(!r.Success ? L("mono.world.cannot_sell")
-                              : sellOne    ? LF("mono.world.sold", r.TotalGain)
-                              :              LF("mono.world.sold_all", r.TotalGain), 2.5f);
+                              : sellOne    ? PlayCoins(LF("mono.world.sold", r.TotalGain))
+                              :              PlayCoins(LF("mono.world.sold_all", r.TotalGain)), 2.5f);
                     _sellItemIdx = Math.Min(_sellItemIdx, Math.Max(0, _player.Inventory.Items.Count - 1));
                 });
             }
@@ -4004,7 +4045,7 @@ public class WorldScreen : Screen
                 string name = WorldDataService.GetItemName(item);
                 _runner.Run(_actions.EquipAsync(new ItemRef(item.Id, a.ItemIndex), a.Slot), r =>
                 {
-                    if (r.Success) AddFloatText(LF("mono.world.equipped", name), new Color(120, 200, 120));
+                    if (r.Success) { AddFloatText(LF("mono.world.equipped", name), new Color(120, 200, 120)); AudioService.Play(Sfx.Equip, 0.6f); }
                     else _inventoryWindow.Notify(GearRefusal(r.Reason, (item as EquipmentItem)?.RequiredLevel ?? 0));
                 });
                 break;
@@ -4012,7 +4053,7 @@ public class WorldScreen : Screen
                 string worn = _player.InSlot(slot) is { } w ? WorldDataService.GetItemName(w) : "";
                 _runner.Run(_actions.UnequipAsync(slot), r =>
                 {
-                    if (r.Success) AddFloatText(LF("mono.world.unequipped", worn), Theme.ForegroundDim);
+                    if (r.Success) { AddFloatText(LF("mono.world.unequipped", worn), Theme.ForegroundDim); AudioService.Play(Sfx.Equip, 0.5f, -0.2f); }
                     else _inventoryWindow.Notify(GearRefusal(r.Reason, 0));
                 });
                 break;
