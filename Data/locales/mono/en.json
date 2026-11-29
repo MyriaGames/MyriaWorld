@@ -213,6 +213,8 @@
   "mono.world.equip": "Equip",
   "mono.world.wrong_class": "Wrong class",
   "mono.world.level_too_low_item": "Requires level {0}",
+  "mono.world.gear_in_combat": "You can't change gear in a fight",
+  "mono.world.gear_dead": "You can't change gear while dead",
   "mono.world.needs_level": "Needs Lv {0}",
   "mono.world.inventory_page": "Page {0}/{1}  ({2} items / {3} slots)",
   "mono.world.inventory_hint": "Enter  Equip   PageUp/Down  Scroll   I / ESC  Close",

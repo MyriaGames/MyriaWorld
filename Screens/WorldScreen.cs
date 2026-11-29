@@ -3965,6 +3965,8 @@ public class WorldScreen : Screen
                 {
                     "wrong_class"   => L("mono.world.wrong_class_item"),
                     "level_too_low" => LF("mono.world.level_too_low_item", eq.RequiredLevel),
+                    "in_combat"     => L("mono.world.gear_in_combat"),
+                    "dead"          => L("mono.world.gear_dead"),
                     _               => L("mono.world.cannot_equip"),
                 }, new Color(200, 80, 60));
                 return;
@@ -3989,7 +3991,12 @@ public class WorldScreen : Screen
         _runner.Run(_actions.UnequipAsync(slot), r =>
         {
             if (r.Success) AddFloatText(LF("mono.world.unequipped", name), Theme.ForegroundDim);
-            else           AddFloatText(L("mono.world.unequip_full"), new Color(200, 80, 60));
+            else AddFloatText(r.Reason switch
+            {
+                "in_combat" => L("mono.world.gear_in_combat"),
+                "dead"      => L("mono.world.gear_dead"),
+                _           => L("mono.world.unequip_full"),
+            }, new Color(200, 80, 60));
         });
     }
 

@@ -31,6 +31,23 @@ public class LocalGameActionsTests
 
     private LocalGameActions Actions => new(_player, () => _room, _ => _npcHere, () => _inCombat);
 
+    [Fact]
+    public async Task Gear_CantBeChanged_InAFight_OrWhileDead()
+    {
+        var sword = NewSword();
+        _player.Inventory.AddItem(sword, _player);
+        _inCombat = true;
+        Assert.Equal("in_combat", (await Actions.EquipAsync(new ItemRef(Sword))).Reason);
+        _inCombat = false;
+        _player.CurrentHealth = 0;
+        Assert.Equal("dead", (await Actions.EquipAsync(new ItemRef(Sword))).Reason);
+        _player.CurrentHealth = _player.MaxHealth;
+        Assert.True((await Actions.EquipAsync(new ItemRef(Sword))).Success);
+        _inCombat = true;
+        Assert.Equal("in_combat", (await Actions.UnequipAsync(EquipmentType.Weapon)).Reason);
+        Assert.Same(sword, _player.WeaponSlot);
+    }
+
     private EquipmentItem NewSword(int upgradeLevel = 0)
     {
         var s = (EquipmentItem)ItemFactory.CreateItem(Sword)!;

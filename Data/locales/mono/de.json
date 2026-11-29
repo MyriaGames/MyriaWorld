@@ -213,6 +213,8 @@
   "mono.world.equip": "Anlegen",
   "mono.world.wrong_class": "Falsche Klasse",
   "mono.world.level_too_low_item": "Erfordert Stufe {0}",
+  "mono.world.gear_in_combat": "Im Kampf kannst du die Ausrüstung nicht wechseln",
+  "mono.world.gear_dead": "Tot kannst du die Ausrüstung nicht wechseln",
   "mono.world.needs_level": "Ab St. {0}",
   "mono.world.inventory_page": "Seite {0}/{1}  ({2} Gegenstände / {3} Plätze)",
   "mono.world.inventory_hint": "Enter  Anlegen   Bild auf/ab  Blättern   I / ESC  Schließen",
