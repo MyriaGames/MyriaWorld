@@ -44,6 +44,7 @@ public class Game1 : Game
         // UI-chrome locale strings must be available before MainMenuScreen draws its first
         // frame — this only reads the small Data/locales/{lang}.json files, not the full
         // (and much heavier) game-data set WorldDataService.Load() loads later.
+        Myria.Mono.Services.ModService.LoadAtStartup();   // FG6: before any locale or data is read
         WorldDataService.ReloadLocale(SettingsService.Current.Language);
 
         AudioService.SetVolume(SettingsService.Current.MasterVolume, SettingsService.Current.Muted);

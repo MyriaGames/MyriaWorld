@@ -24,6 +24,9 @@ public static class WorldDataService
 
     public static bool IsLoaded { get; private set; }
 
+    /// <summary>Whether the loaded data is the online (unmodded) set: FG6, gameplay mods are offline only.</summary>
+    public static bool LoadedOnline { get; private set; }
+
     // ── Initialization ────────────────────────────────────────────────────────
 
     /// <summary>
@@ -32,14 +35,24 @@ public static class WorldDataService
     /// display-name resolution, in the language persisted in <see cref="SettingsService"/>
     /// (defaults to English).  Safe to run on a background thread.
     /// </summary>
-    public static void Load()
+    /// <param name="online">Online, gameplay mods are left out (the realm runs the world with its own
+    /// data); offline they apply. Visual mods apply either way (FG6).</param>
+    public static void Load(bool online = false)
     {
+        Myria.Lib.Core.Systems.Mods.ModLoader.MultiplayerMode = online;
         GameService.InitializeGame();
         QuestManager.LoadQuests();
 
         ReloadLocale(SettingsService.Current.Language);
 
         IsLoaded = true;
+        LoadedOnline = online;
+    }
+
+    /// <summary>Loads the data unless the right set (online or offline) is loaded already.</summary>
+    public static void EnsureLoaded(bool online)
+    {
+        if (!IsLoaded || LoadedOnline != online) Load(online);
     }
 
     /// <summary>
@@ -61,11 +74,13 @@ public static class WorldDataService
 
         // Mono's own lookup (WorldDataService.Localize/GetItemName): same base + additions.
         string file = lang == "de" ? "de.json" : "en.json";
-        var merged = ReadLocaleFile(Path.Combine("Data", "locales", file))
-                     ?? ReadLocaleFile(Path.Combine("Data", "locales", "en.json"))
+        // Through the mod loader: language mods (visual, so online too) merge their keys in (FG6).
+        static string Modded(string path) => Myria.Lib.Core.Systems.Mods.ModLoader.ResolvePath(path);
+        var merged = ReadLocaleFile(Modded(Path.Combine("Data", "locales", file)))
+                     ?? ReadLocaleFile(Modded(Path.Combine("Data", "locales", "en.json")))
                      ?? new Dictionary<string, string>();
-        var additions = ReadLocaleFile(Path.Combine(MonoLocaleDir, file))
-                        ?? ReadLocaleFile(Path.Combine(MonoLocaleDir, "en.json"));
+        var additions = ReadLocaleFile(Modded(Path.Combine(MonoLocaleDir, file)))
+                        ?? ReadLocaleFile(Modded(Path.Combine(MonoLocaleDir, "en.json")));
         if (additions != null)
             foreach (var kv in additions) merged[kv.Key] = kv.Value;
         _locale = merged;

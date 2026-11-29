@@ -97,6 +97,8 @@ public class SettingsScreen : Screen
             // Keybindings
             if (KeybindingsRect().Contains(pos))
                 ScreenManager.Instance.Navigate(new KeybindingsScreen());
+            if (ModsRect().Contains(pos))
+                ScreenManager.Instance.Navigate(new ModsScreen());
 
             // Language toggle (English <-> Deutsch)
             if (LanguageToggleRect().Contains(pos))
@@ -174,6 +176,7 @@ public class SettingsScreen : Screen
         cy += 24;
         DrawRowLabel(sb, WorldDataService.Localize("mono.settings.keybindings"), cy);
         DrawActionButton(sb, KeybindingsRect(), WorldDataService.Localize("mono.settings.configure"), active: true);
+        DrawActionButton(sb, ModsRect(), WorldDataService.Localize("mono.settings.mods"), active: true);
         cy += RowH + RowGap + 12;
 
         // ── Language section ─────────────────────────────────────────────────
@@ -280,6 +283,9 @@ public class SettingsScreen : Screen
 
     private Rectangle ResLeftRect()  => new(_px + 186, Row1Y + (RowH - 36) / 2, 36, 36);
     private Rectangle ResRightRect() => new(_px + 430, Row1Y + (RowH - 36) / 2, 36, 36);
+
+    private Rectangle ModsRect() =>
+        new(_px + PanW - 300, Row2Y + (RowH - 36) / 2, 100, 36);
 
     private Rectangle KeybindingsRect() =>
         new(_px + PanW - 190, Row2Y + (RowH - 36) / 2, 166, 36);

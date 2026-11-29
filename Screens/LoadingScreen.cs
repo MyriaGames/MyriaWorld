@@ -87,7 +87,7 @@ public class LoadingScreen : Screen
         {
             try
             {
-                WorldDataService.Load();
+                WorldDataService.Load(online: false);   // offline: gameplay mods apply (FG6)
 
                 if (_loadName != null)
                 {
@@ -122,7 +122,7 @@ public class LoadingScreen : Screen
     {
         try
         {
-            if (!WorldDataService.IsLoaded) WorldDataService.Load();
+            WorldDataService.EnsureLoaded(online: true);   // the realm's data: no gameplay mods (FG6)
             var outcome = await RealmWorldConnection.EnterAsync(_onlineName!);
             if (outcome.Session is not { } session)
             {
