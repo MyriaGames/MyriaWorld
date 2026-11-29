@@ -169,8 +169,6 @@ public class WorldScreen : Screen
     private readonly HashSet<int>     _visitedFaces      = new();
 
     // ── Static world decorations ──────────────────────────────────────────────
-    private VertexPositionColorTexture[] _decoVerts = [];
-    private int[]                        _decoIdx   = [];
     // Guild interiors' walls (MP7 slice 3), built once.
     private VertexPositionColor[] _interiorVerts = [];
     private int[]                 _interiorIdx   = [];
@@ -318,7 +316,7 @@ public class WorldScreen : Screen
             roomId => WorldDataService.GetRoom(roomId) is { Monsters.Count: > 0 });
         _spawnZones = new SpawnZoneDecals();
         _spawnZones.Build(gd, _navMesh, _heights, _spawnLayout);
-        (_decoVerts, _decoIdx, _buildings, _waypoints) = WorldDecorationSpawner.Build(_navMesh, _heights);
+        (_buildings, _waypoints) = WorldDecorationSpawner.Build(_navMesh, _heights);
         (_interiorVerts, _interiorIdx) = InteriorWalls.Build(_navMesh);
         _plots = Myria.Mono.Lib.Navigation.GuildPlots.From(_navMesh);
 
@@ -2258,7 +2256,7 @@ public class WorldScreen : Screen
         }
         _effect.TextureEnabled = true;
 
-        // Waypoint shrines (geometry baked into decoVerts, but WorldWaypoint also has its own mesh)
+        // Waypoint shrines (each WorldWaypoint has its own mesh)
         _effect.World = Matrix.Identity;
         foreach (var wp in _waypoints)
         {
