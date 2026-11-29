@@ -76,3 +76,24 @@ guilds and shops (30 checks). It doesn't touch the dev Auth or the dev databases
 - [ ] Release build only: the update screen at start goes straight to the menu when there's no
       update (it reads `downloads/mono/latest.json`, which doesn't exist yet: expect "failed", then
       the menu; see `Data/Misc/update.log`).
+
+## Look and sound (added 2026-11-29; built and tested, not yet seen in the game)
+
+- [ ] Your class's attack looks right: Knight/Fighter one-handed slice, Barbarian two-handed chop
+      (spin for skills), Rogue dual daggers, Archer bow, Hunter crossbow, mages a magic bolt.
+- [ ] Skeletons idle, shamble and collapse with their own animations; the Lich summons when casting.
+- [ ] Monsters, NPCs and other players never blink in or out at the screen edge while turning the
+      camera (off-screen figures are skipped); far ones still move smoothly.
+- [ ] No short freeze when a monster type appears for the first time (models load in the background).
+- [ ] The Royas buildings (Healer, Villager, Smithy, Trading Post) face the plaza with their NPC in
+      front; town houses don't stand on paths, NPCs or shrines.
+- [ ] Caves and dungeons have rubble, barrels, crates and torches; pillars are the stone models.
+- [ ] Combat numbers rise over the monster you hit (and over you when hit); messages sit under the
+      target frame, never over your character.
+- [ ] Music: title theme in the menu, town/field/dungeon tracks by place, battle music while a
+      monster is after you, the death tune once. Music volume (Settings) vs effects balance.
+- [ ] Main menu → Credits: readable, scrolls, "Pan długa ryba" spelt with the ł.
+- [ ] Hotbar: skill icons; hover shows name, mana and why it can't be used.
+- [ ] Gathering while fighting or dead is refused with a message.
+- [ ] Deleting a character that is in the world from a second client: "leave the world first".
+
