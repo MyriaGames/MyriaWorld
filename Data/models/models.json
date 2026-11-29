@@ -44,7 +44,13 @@
     "tide_shaman":       { "model": "Mage",             "right": "staff",             "tint": "90C8D0" },
     "blighted_huntsman": { "model": "Ranger",           "left": "bow_withString",     "tint": "B0B890" },
     "goblin":            { "model": "Barbarian",        "right": "axe_1handed",       "scale": 0.7, "tint": "90C070" },
-    "troll":             { "model": "Barbarian",        "right": "axe_2handed",       "scale": 1.5, "tint": "90A890" }
+    "troll":             { "model": "Barbarian",        "right": "axe_2handed",       "scale": 1.5, "tint": "90A890" },
+    "maka_maka_youth":   { "model": "Ranger",           "right": "dagger",            "scale": 0.8, "tint": "88C078" },
+    "maka_maka_scout":   { "model": "Rogue_Hooded",     "left": "bow_withString",     "tint": "88C078" },
+    "maka_maka_hunter":  { "model": "Ranger",           "left": "bow_withString",     "scale": 1.05, "tint": "78B068" },
+    "drowned_maka":      { "model": "Mage",             "right": "staff",             "tint": "70A0B0" },
+    "stone_imp":         { "model": "Barbarian",        "scale": 0.6, "tint": "A8A098" },
+    "bone_crawler":      { "model": "Skeleton_Minion",  "scale": 0.8, "tint": "C8C0B0" }
   },
   "scenery": {
     "_comment": "Props replacing the box scenery (KayKit Forest Nature and Medieval Builder, CC0). height or width = target size in world units (85-115% at random on top); extras = smaller props scattered around each one; facing = extra yaw (degrees) so a building's front looks toward the plaza.",

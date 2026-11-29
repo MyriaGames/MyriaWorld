@@ -4141,6 +4141,10 @@ public class WorldScreen : Screen
     private void AddFloatText(string msg, Color color, float x = -1f, float y = -1f)
     {
         float fx = x < 0f ? _sw * 0.5f : x;
+        // The same message again while it's still fresh (e.g. "not enough mana" on every key
+        // press): restart that one instead of stacking copies.
+        int same = _floatTexts.FindIndex(f => f.Msg == msg && f.Timer > FloatTextTime * 0.5f);
+        if (same >= 0) { _floatTexts[same] = _floatTexts[same] with { Timer = FloatTextTime }; return; }
         // Stagger new entries slightly so they don't all overlap at the same Y
         float fy = y < 0f ? _sh * 0.38f + _floatTexts.Count * 20f : y;
         _floatTexts.Add(new FloatText(msg, color, FloatTextTime, fx, fy));
