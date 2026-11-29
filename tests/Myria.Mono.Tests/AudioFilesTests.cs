@@ -24,6 +24,21 @@ public class AudioFilesTests
         }
     }
 
+    [Fact]
+    public void EverySoundFile_DecodesToPcm_OffTheMainThread()
+    {
+        // AudioService decodes these on a background thread at start-up (no audio device involved).
+        var files = Config.Sfx.Values.SelectMany(v => v).Distinct().ToList();
+        var results = new System.Collections.Concurrent.ConcurrentBag<AudioDecoders.Pcm>();
+        Parallel.ForEach(files, f => results.Add(AudioDecoders.DecodePcm(Path.Combine(AudioConfig.Root, "sfx", f))));
+        Assert.Equal(files.Count, results.Count);
+        Assert.All(results, p =>
+        {
+            Assert.True(p.Bytes.Length > 0 && p.Bytes.Length % 2 == 0);   // whole 16-bit samples
+            Assert.InRange(p.SampleRate, 8000, 96000);
+        });
+    }
+
     [Theory]
     [InlineData("menu")] [InlineData("town")] [InlineData("field")] [InlineData("dungeon")]
     [InlineData("interior")] [InlineData("battle")] [InlineData("death")]

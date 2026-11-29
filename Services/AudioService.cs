@@ -21,7 +21,11 @@ public static class AudioService
     }
 
     private static readonly Dictionary<Sfx, SoundEffect>    _sfx       = new();
-    private static readonly Dictionary<Sfx, List<SoundEffect>> _files  = new();
+    private static readonly Dictionary<Sfx, List<SoundEffect>> _files  = new();   // main thread only
+    // Decoded on a background thread at Init (1-2 s for the OGGs), turned into SoundEffects on the
+    // main thread when a sound is first played; until then its generated tone stands in.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Sfx, List<AudioDecoders.Pcm>> _decoded = new();
+    private static Task? _decoding;
     private static readonly Random _rng = new();
     private static readonly Dictionary<string, SoundEffect>  _ambientSfx = new();
     private static SoundEffectInstance? _ambientInst;
@@ -111,19 +115,10 @@ public static class AudioService
             _sfx[Sfx.OpenMenu]    = Sfx_(MenuOpen());
             _sfx[Sfx.PlayerHurt]  = Sfx_(Hit());
 
-            // Files override the generated tones (variants picked at random).
+            // Files override the generated tones (variants picked at random). Decoding them takes a
+            // second or two, so it runs in the background instead of holding up the first frame.
             var cfg = AudioConfig.Load();
-            foreach (var (name, files) in cfg.Sfx)
-            {
-                if (!Enum.TryParse<Sfx>(name, true, out var id)) continue;
-                var loaded = new List<SoundEffect>();
-                foreach (var f in files)
-                {
-                    string path = Path.Combine(AudioConfig.Root, "sfx", f);
-                    try { if (File.Exists(path)) loaded.Add(AudioDecoders.LoadEffect(path)); } catch { }
-                }
-                if (loaded.Count > 0) _files[id] = loaded;
-            }
+            _decoding = Task.Run(() => DecodeFiles(cfg));
             MusicPlayer.Init(cfg);
 
             _ambientSfx["grass"]   = Sfx_(AmbientOutdoor());
@@ -137,11 +132,37 @@ public static class AudioService
         catch { /* audio init may fail on some platforms — degrade gracefully */ }
     }
 
+    private static void DecodeFiles(AudioConfig cfg)
+    {
+        foreach (var (name, files) in cfg.Sfx)
+        {
+            if (!Enum.TryParse<Sfx>(name, true, out var id)) continue;
+            var pcm = new List<AudioDecoders.Pcm>();
+            foreach (var f in files)
+            {
+                string path = Path.Combine(AudioConfig.Root, "sfx", f);
+                try { if (File.Exists(path)) pcm.Add(AudioDecoders.DecodePcm(path)); } catch { /* skip a broken file */ }
+            }
+            if (pcm.Count > 0) _decoded[id] = pcm;
+        }
+    }
+
+    /// <summary>True once the sound files are decoded (tests; the game doesn't need to wait).</summary>
+    public static bool FilesDecoded => _decoding is { IsCompleted: true };
+
     public static void Play(Sfx id, float volume = 1f, float pitch = 0f)
     {
         if (!_ready) return;
         float effective = EffectiveVolume(volume);
         if (effective <= 0f) return;
+        // First play since its file was decoded: make the SoundEffects now, on the main thread.
+        if (!_files.ContainsKey(id) && _decoded.TryRemove(id, out var pcm))
+        {
+            var made = new List<SoundEffect>();
+            foreach (var p in pcm)
+                try { made.Add(new SoundEffect(p.Bytes, p.SampleRate, p.Channels)); } catch { }
+            if (made.Count > 0) _files[id] = made;
+        }
         if (_files.TryGetValue(id, out var variants))
             variants[_rng.Next(variants.Count)].Play(Math.Min(effective, 1f), Math.Clamp(pitch, -1f, 1f), 0f);
         else if (_sfx.TryGetValue(id, out var sfx))
@@ -173,7 +194,7 @@ public static class AudioService
         foreach (var s in _ambientSfx.Values) s.Dispose();
         foreach (var s in _voiceCache.Values) s?.Dispose();
         foreach (var s in _files.Values.SelectMany(v => v)) s.Dispose();
-        _sfx.Clear(); _ambientSfx.Clear(); _voiceCache.Clear(); _files.Clear();
+        _sfx.Clear(); _ambientSfx.Clear(); _voiceCache.Clear(); _files.Clear(); _decoded.Clear();
         MusicPlayer.Dispose();
         _ready = false;
     }

@@ -40,20 +40,29 @@ public static class AudioDecoders
     public static ISampleSource Open(string path) =>
         Path.GetExtension(path).Equals(".mp3", StringComparison.OrdinalIgnoreCase) ? new Mp3Source(path) : new VorbisSource(path);
 
-    /// <summary>A whole file decoded into a SoundEffect (short effects only).</summary>
-    public static SoundEffect LoadEffect(string path)
+    /// <summary>A whole file as 16-bit PCM, ready for a SoundEffect. Pure CPU work: safe on any thread.</summary>
+    public sealed record Pcm(byte[] Bytes, int SampleRate, AudioChannels Channels);
+
+    public static Pcm DecodePcm(string path)
     {
         using var src = Open(path);
-        var pcm = new List<byte>();
-        var buf = new float[4096 * src.Channels];
+        var bytes = new List<byte>();
+        var floats = new float[4096 * src.Channels];
+        var chunk = new byte[floats.Length * 2];
         int n;
-        while ((n = src.Read(buf, buf.Length)) > 0)
-            for (int i = 0; i < n; i++)
-            {
-                short s = (short)(Math.Clamp(buf[i], -1f, 1f) * short.MaxValue);
-                pcm.Add((byte)(s & 0xFF)); pcm.Add((byte)((s >> 8) & 0xFF));
-            }
-        return new SoundEffect(pcm.ToArray(), src.SampleRate, src.Channels == 1 ? AudioChannels.Mono : AudioChannels.Stereo);
+        while ((n = src.Read(floats, floats.Length)) > 0)
+        {
+            ToPcm16(floats, n, chunk);
+            bytes.AddRange(new ArraySegment<byte>(chunk, 0, n * 2));
+        }
+        return new Pcm(bytes.ToArray(), src.SampleRate, src.Channels == 1 ? AudioChannels.Mono : AudioChannels.Stereo);
+    }
+
+    /// <summary>A whole file decoded into a SoundEffect (short effects only; main thread).</summary>
+    public static SoundEffect LoadEffect(string path)
+    {
+        var pcm = DecodePcm(path);
+        return new SoundEffect(pcm.Bytes, pcm.SampleRate, pcm.Channels);
     }
 
     /// <summary>Floats to little-endian 16-bit PCM.</summary>
