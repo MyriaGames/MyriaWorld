@@ -10,50 +10,45 @@ navmesh-driven take on the game, currently in active early development.
 
 ## Current Status
 
-This client renders and plays a full local, single-player slice of Myria,
-but it is **not yet connected to the multiplayer backend**. The main menu's
-Login and Register screens exist and are fully laid out, but their action
-handlers (`LoginScreen.HandleLogin` / `HandleRegister` in
-[`Screens/LoginScreen.cs`](Screens/LoginScreen.cs)) are still TODO stubs —
-they just display "Login not yet implemented." / "Registration not yet
-implemented." and do not call the auth server. `Myria.Mono/TODO.md` tracks
-this explicitly as item `SC4` ("Login / Register — server wiring — Not
-Started").
+Mono plays the real-time open-world version of Myria, offline and online:
 
-Everything you can do today happens through **local character saves**
-(`Data/saves/local-*.json`, managed by `LocalSaveService`) rather than a
-server account — there is no live multiplayer session yet.
+- **Offline**: a local, single-player world with local character saves
+  (`Data/saves/local-*.json`); the world simulation (Myria.Mono.Lib's
+  `WorldSim`) runs in-process.
+- **Online**: log in with a normal Myria account (the shared Auth server) and
+  play on a **Mono realm** (`Myria.Server.MonoRealm`), which runs the same
+  `WorldSim` for everyone in real time. Mono characters live on the Mono
+  realm; only the account is shared with the WPF/Console realms.
+
+Not released yet: Mono is built against Lib's `v0.3` and ships once v0.3 is on
+`main` (installer and self-update are ready, see `Setup/` and `TODO.md` FG7).
 
 ## Features
 
-What's already implemented and playable:
-
-- **3D world rendering** on a custom navigation mesh (`World/NavMesh.cs`,
-  `NavMeshRenderer.cs`) loaded from `Content/world.json`, with terrain
-  heights, procedural textures, static world decorations, a day/night
-  cycle, and a weather system.
-- **Character creation & local saves** — race/class picker with stat
-  preview (`Screens/CharacterCreationScreen.cs`), a character-select screen
-  backed by local JSON saves (`Screens/CharacterSelectScreen.cs`,
-  `Services/LocalSaveService.cs`, `Services/SaveService.cs`).
-- **Combat, XP and leveling** — auto-attacks and skills against
-  `WorldMonster` entities, XP/loot on kill, level-up notifications, death
-  XP penalties, mana regeneration.
-- **NPCs and quests** — `WorldNpc` entities with dialog panels and
-  service sub-panels (shop, sell, learn job, change class, craft/upgrade),
-  quest kill-tracking and auto-completion.
-- **Gathering and crafting** — `WorldGatherNode` entities tied into
-  `Myria.Lib`'s gather/craft services.
-- **UI overlays** — inventory, quest log, shop, dialogue, world map,
-  fast travel, pause menu, zone transitions (see `UI/`).
-- **Settings** — fullscreen/resolution presets persisted to
-  `Data/settings.json` via `Services/SettingsService.cs`.
-- **Procedural audio** — sound effects generated at runtime, no external
-  audio assets required (`Services/AudioService.cs`).
-
-Not yet implemented: any connection to the live auth/realm servers (login,
-registration, multiplayer sessions, guilds/parties/trading against real
-other players).
+- **3D open world** on a navigation mesh (`Content/world.json`, from
+  Myria.Mono.Lib): free WASD movement and a mouse camera, terrain heights,
+  minimap and world map, waypoint shrines with fast travel, day/night and
+  weather (shared online), zone banners.
+- **Real-time combat**: targeting, auto-attack, a skill hotbar with ranges,
+  cooldowns, misses/dodges/crits, poison and stun; monsters wander, aggro,
+  chase, shoot and respawn. Combat numbers float over whoever was hit.
+- **Shared Myria content** (Myria.Lib): races, classes, skills, items and
+  sets, the 17-slot equipment, upgrades, crafting, gathering with tools, NPC
+  shops, quests with dialogue, jobs and levels.
+- **Online, on the Mono realm**: other players in the world, chat, parties
+  (with an optional loot master), ground loot owned by the side with the most
+  damage, trading, player shops, friends/blocks, guilds with walkable guild
+  halls.
+- **Art and sound**: animated 3D characters, NPCs and monsters, trees and
+  town buildings (KayKit, Quaternius), painted skill/item icons and monster
+  portraits shared with Myria.Wpf, sound effects (Kenney) and music by place
+  and fight; all free assets, listed in [`CREDITS.md`](CREDITS.md) and the
+  in-game Credits screen. Which model, sound or track is used where is data:
+  `Data/models/models.json`, `Data/audio/audio.json`.
+- **UI**: an inventory like Myria.Wpf's (equipment figure, drag and drop,
+  tooltips with stat comparison), quest log and tracker, NPC dialogue and
+  service panels, settings (display, keybindings, language en/de, volume and
+  music), offline-only mods.
 
 ## Architecture
 
@@ -71,9 +66,11 @@ Myria is split across several repositories under the
   **[ConsoleWorldRPG](https://github.com/MyriaGames/ConsoleWorldRPG)**
   (console) — the two existing clients that are already fully wired up to
   the auth/realm servers and support live multiplayer today.
-- **MyriaWorld** (this repository, `Myria.Mono`) — the MonoGame client,
-  intended to become a third fully-fledged client alongside the WPF and
-  console clients once its server wiring lands.
+- **MyriaWorld** (this repository, `Myria.Mono`) — the MonoGame client.
+- **[MyriaMonoLib](https://github.com/MyriaGames/MyriaMonoLib)** — the real-time
+  world simulation shared by this client (offline) and the Mono realm.
+- **MyriaMonoRealm** (`Myria.Server.MonoRealm`) — the Mono realm server
+  (SignalR hub `/hubs/world`).
 
 ## Requirements
 
@@ -119,14 +116,13 @@ required.
 
 ## Legal / Privacy
 
-Because this client is planned to eventually connect to the same account
-system as the WPF and console clients, its `Legal/` folder already
-contains the same privacy and terms documents used across the project —
-[`Legal/Impressum.md`](Legal/Impressum.md),
+Mono uses the same account system as the WPF and console clients, so its
+`Legal/` folder holds the same privacy and terms documents used across the
+project — [`Legal/Impressum.md`](Legal/Impressum.md),
 [`Legal/Datenschutzerklaerung.md`](Legal/Datenschutzerklaerung.md), and
-[`Legal/Nutzungsbedingungen.md`](Legal/Nutzungsbedingungen.md) — and they
-already explicitly account for the Mono client even though it isn't
-connected to multiplayer yet.
+[`Legal/Nutzungsbedingungen.md`](Legal/Nutzungsbedingungen.md). Third-party
+assets and libraries: [`CREDITS.md`](CREDITS.md) (shipped with the game; some
+skill icons are CC-BY and need the credit).
 
 ## License
 
@@ -134,9 +130,5 @@ MIT — see [`LICENSE`](LICENSE).
 
 ## Contributing
 
-Myria is an active, early-development hobby project. If you'd like to
-help, wiring up `LoginScreen.HandleLogin` / `HandleRegister` in
-[`Screens/LoginScreen.cs`](Screens/LoginScreen.cs) to the auth server
-(mirroring how the WPF and console clients already do it) is the single
-biggest missing piece and a good place to start — see `TODO.md` (item
-`SC4`) for the current state.
+Myria is an active hobby project. `TODO.md` lists what's done and what's
+open; `docs/` describes the server model and the play-test checklist.
