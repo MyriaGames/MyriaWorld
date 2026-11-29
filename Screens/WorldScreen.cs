@@ -450,6 +450,7 @@ public class WorldScreen : Screen
         if (_host.Clock is { } clock) _dayNight.Clock.Set(clock.TimeOfDay);
         else _dayNight.Update(dt);
         _weather.Update(dt, _sw, _sh);   // visual only, local in both modes (not shared online yet)
+        UpdateShots(dt);
         var posBefore = _simPlayer.Position;
         _host.Tick(dt);
         ApplySimEvents();
@@ -1444,6 +1445,54 @@ public class WorldScreen : Screen
 
     /// <summary>The client view of a simulated monster, created on first sight with the terrain
     /// height at its position.</summary>
+    // ── Ranged monsters' shots (RT3): a short streak from the monster to the player ──────────
+
+    private readonly List<(Vector3 From, float Life)> _shots = new();
+    private const float ShotLife = 0.25f;
+
+    private void Shoot(SimMonster from) => _shots.Add((ViewOf(from).Position + new Vector3(0f, 1.2f, 0f), ShotLife));
+
+    private void UpdateShots(float dt)
+    {
+        for (int i = _shots.Count - 1; i >= 0; i--)
+        {
+            var (from, life) = _shots[i];
+            if ((life -= dt) <= 0f) _shots.RemoveAt(i);
+            else _shots[i] = (from, life);
+        }
+    }
+
+    private void DrawShots(GraphicsDevice gd)
+    {
+        if (_shots.Count == 0) return;
+        var to = _pos + new Vector3(0f, 1.1f, 0f);
+        var verts = new List<VertexPositionColor>();
+        var idx = new List<int>();
+        foreach (var (from, life) in _shots)
+        {
+            // A thin quad facing up and one facing sideways, so it reads from any camera angle.
+            var col = new Color(255, 220, 140) * (life / ShotLife);
+            var dir = to - from;
+            if (dir.LengthSquared() < 0.01f) continue;
+            var side = Vector3.Normalize(Vector3.Cross(dir, Vector3.Up)) * 0.06f;
+            var up = new Vector3(0f, 0.06f, 0f);
+            foreach (var w in new[] { side, up })
+            {
+                int n = verts.Count;
+                verts.Add(new(from - w, col)); verts.Add(new(from + w, col));
+                verts.Add(new(to - w, col));   verts.Add(new(to + w, col));
+                idx.AddRange([n, n + 1, n + 2, n + 1, n + 3, n + 2, n, n + 2, n + 1, n + 1, n + 2, n + 3]);
+            }
+        }
+        if (idx.Count == 0) return;
+        _effect.World = Matrix.Identity;
+        foreach (var pass in _effect.CurrentTechnique.Passes)
+        {
+            pass.Apply();
+            gd.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, verts.ToArray(), 0, verts.Count, idx.ToArray(), 0, idx.Count / 3);
+        }
+    }
+
     private WorldMonster ViewOf(SimMonster sim)
     {
         if (_monsterViews.TryGetValue(sim, out var view)) return view;
@@ -1485,8 +1534,9 @@ public class WorldScreen : Screen
                 case MissedEvent:
                     ShowInfo(L("mono.world.miss"), new Color(180, 180, 180));
                     break;
-                case DodgedEvent:
+                case DodgedEvent dodged:
                     AddFloatText(L("mono.world.dodge"), new Color(170, 200, 230));
+                    if (dodged.Monster.IsRanged) Shoot(dodged.Monster);
                     break;
                 case EffectAppliedEvent fx:
                     ShowEffect(fx);
@@ -1527,6 +1577,7 @@ public class WorldScreen : Screen
                     return;
                 case PlayerHitEvent hit:
                     AddFloatText(LF("mono.world.dmg_hp", hit.Damage), new Color(200, 80, 60));
+                    if (hit.Monster.IsRanged) Shoot(hit.Monster);
                     break;
                 case PlayerDiedEvent:
                     OnPlayerDied();
@@ -2041,6 +2092,7 @@ public class WorldScreen : Screen
             foreach (var stall in _remote.ShopSpots) DrawShopStall(gd, stall);
             foreach (var door in _remote.GuildDoors) DrawGuildDoor(gd, door);
         }
+        DrawShots(gd);
         if (_interiorIdx.Length > 0)
         {
             _effect.World = Matrix.Identity;
