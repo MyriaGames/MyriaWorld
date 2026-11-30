@@ -50,3 +50,27 @@ deploy the Mono realm if that's wanted. Until it exists, `-Publish` stops before
 - An update is installed only if its SHA-256 matches, it's signed with the pinned certificate and its
   signed version is the announced one. A release that changes Major.Minor.CompatBreak asks first.
 - Log: `Data/Misc/update.log` next to the game.
+
+## Before the first release (checked 2026-11-30)
+
+A full test build (`.\release.ps1`, not published) from clean, pushed repos works: signed installer
+(64 MB; models, audio, art, `CREDITS.md` included) and both realm zips. The win-x64 realm zip starts,
+creates and migrates its database and answers `/api/status`; in Production it refuses to start without
+real secrets and an HTTPS endpoint, as intended. Still needed:
+
+1. **v0.3 merged into `main`** (Mono builds against Myria.Lib `v0.3`; then `-LibBranch main`).
+2. **Auth v0.3 deployed**: older Auth refuses Mono logins (MONO-013, fixed on Auth `v0.3`).
+3. **`publish-mono-release.sh` on the server** (MONO-011, web): until then `-Publish` stops.
+4. **Deploying the Mono realm** (a separate decision; no Mono realm runs on the server yet):
+   - `ASPNETCORE_ENVIRONMENT=Production`, `Jwt__Key` and `Admin__InternalSecret` the same as Auth's.
+   - `Kestrel:Endpoints:Https` with `Certificate:Path`/`Password` (Production refuses plain HTTP).
+   - The version gate needs `.installed_version` next to the server (written by the deploy, like the
+     classic realm's) or `Clients__MinimumVersion`; without either, outdated clients aren't refused.
+   - A reverse proxy that isn't on loopback goes in `ForwardedHeaders:TrustedProxies`.
+   - An entry in Auth's `Realms` with `"Client": "mono"` and an `InternalUrl` Auth can reach (Auth
+     calls the operator API of every configured realm, so a stopped one makes renames fail).
+5. **Legal texts**: `Legal/Nutzungsbedingungen.md` (2026-08-26) still says the Mono client's
+   multiplayer isn't connected yet.
+
+Minor, harmless: the realm zips also contain `appsettings.Development.json` (a loopback HTTP port, only
+read in Development) and `.pdb` files (better stack traces in logs).
