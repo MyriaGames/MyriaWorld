@@ -1,3 +1,4 @@
+using System.Numerics;
 using Myria.Lib.Core.Entities;
 using Myria.Lib.Core.Entities.Maps;
 using Myria.Lib.Core.Entities.Monsters;
@@ -8,130 +9,105 @@ using Xunit;
 namespace Myria.Mono.Tests;
 
 /// <summary>
-/// MonsterSpawner.Spawn is pure data logic (NavMesh/Room/Zone are plain data, no GraphicsDevice
-/// involved), unlike most of Mono's world code — worth covering directly rather than only via
-/// smoke-testing the running game, since "rooms should have a good amount of monsters" is
-/// otherwise only checkable by eyeballing a live session.
+/// Monster spawning: spread over the whole room, each kind in its own large area of it
+/// (<see cref="SpawnAreas"/>), as many as the room's size calls for. Pure data logic, so checked
+/// directly instead of by eyeballing a live session.
 /// </summary>
 public class MonsterSpawnerTests
 {
-    // A single square face spanning (0,0)-(10,10) — plenty of room for the 4-6 unit spawn zones.
-    private static NavMesh MakeSquareMesh()
+    // A single square face spanning (0,0)-(120,120): about the size of a real monster room.
+    private static NavMesh MakeSquareMesh(float size = 120f)
     {
-        var verts = new System.Numerics.Vector2[] { new(0, 0), new(10, 0), new(10, 10), new(0, 10) };
+        var verts = new Vector2[] { new(0, 0), new(size, 0), new(size, size), new(0, size) };
         var face  = new NavFace { VertexIndices = [0, 1, 2, 3], RoomId = 1 };
         return new NavMesh(verts, [face]);
     }
 
-    private static Room MakeMonsterRoom()
-    {
-        var monster = new Monster(1, "Goblin", new Stats { Strength = 8 }, "", 5);
-        return new Room("Test Room", "") { HasMonsters = true, Monsters = [monster] };
-    }
+    private static Monster Kind(int id, string name) => new(id, name, new Stats { Strength = 8 }, "", 5);
+
+    private static Room MakeMonsterRoom(params Monster[] kinds)
+        => new("Test Room", "") { HasMonsters = true, Monsters = kinds.Length > 0 ? [.. kinds] : [Kind(1, "Goblin")] };
 
     [Fact]
-    public void SpawnsSeveralMonstersPerZone()
+    public void TheCount_FollowsTheRoomsSize()
     {
-        var mesh  = MakeSquareMesh();
-        var room  = MakeMonsterRoom();
-        var zones = new[] { new SpawnZone(new System.Numerics.Vector2(5, 5), 3f) };
+        Assert.Equal(MonsterSpawner.MinPerFace, MonsterSpawner.CountFor(100f));
+        Assert.Equal(MonsterSpawner.MaxPerFace, MonsterSpawner.CountFor(1_000_000f));
+        Assert.True(MonsterSpawner.CountFor(14_000f) > MonsterSpawner.CountFor(9_000f));
 
-        var spawned = MonsterSpawner.Spawn(mesh, 0, room, zones);
-
-        Assert.InRange(spawned.Count, 3, 5); // MinPerZone..MaxPerZone for a single zone
-    }
-
-    [Fact]
-    public void SpawnsMoreMonstersWithMoreZones()
-    {
-        var mesh  = MakeSquareMesh();
-        var room  = MakeMonsterRoom();
-        var zones = new[]
-        {
-            new SpawnZone(new System.Numerics.Vector2(3, 3), 2f),
-            new SpawnZone(new System.Numerics.Vector2(7, 7), 2f),
-        };
-
-        var spawned = MonsterSpawner.Spawn(mesh, 0, room, zones);
-
-        Assert.InRange(spawned.Count, 6, 10); // two zones, MinPerZone..MaxPerZone each
-    }
-
-    [Fact]
-    public void FallsBackToFaceWideSpawnWhenNoZonesExist()
-    {
-        var mesh = MakeSquareMesh();
-        var room = MakeMonsterRoom();
-
-        var spawned = MonsterSpawner.Spawn(mesh, 0, room, []);
-
-        Assert.InRange(spawned.Count, 3, 5); // same batch size as one zone, not zero
+        var mesh = MakeSquareMesh();   // 14,400 square units
+        Assert.Equal(MonsterSpawner.CountFor(14_400f), MonsterSpawner.Spawn(mesh, 0, MakeMonsterRoom(), new Random(1)).Count);
     }
 
     [Fact]
     public void EveryMonsterLandsInsideTheRequestedFace()
     {
-        var mesh  = MakeSquareMesh();
-        var room  = MakeMonsterRoom();
-        var zones = new[] { new SpawnZone(new System.Numerics.Vector2(5, 5), 4f) };
+        var mesh = MakeSquareMesh();
+        var spawned = MonsterSpawner.Spawn(mesh, 0, MakeMonsterRoom(Kind(1, "A"), Kind(2, "B"), Kind(3, "C")), new Random(3));
+        Assert.All(spawned, m => Assert.Equal(0, mesh.FindFaceIndex(m.Position)));
+    }
 
-        var spawned = MonsterSpawner.Spawn(mesh, 0, room, zones);
+    [Fact]
+    public void OneKind_SpreadsOverTheWholeRoom_NotOneSpot()
+    {
+        var mesh = MakeSquareMesh();
+        var spawned = Enumerable.Range(0, 5).SelectMany(s => MonsterSpawner.Spawn(mesh, 0, MakeMonsterRoom(), new Random(s))).ToList();
+        // Monsters in all four quarters of the room (the old clearings had a 6.5-unit radius).
+        Assert.Contains(spawned, m => m.Position is { X: < 60, Y: < 60 });
+        Assert.Contains(spawned, m => m.Position is { X: >= 60, Y: < 60 });
+        Assert.Contains(spawned, m => m.Position is { X: < 60, Y: >= 60 });
+        Assert.Contains(spawned, m => m.Position is { X: >= 60, Y: >= 60 });
+    }
 
-        Assert.All(spawned, m =>
-            Assert.Equal(0, mesh.FindFaceIndex(m.Position)));
+    [Fact]
+    public void EachKind_SpawnsInItsOwnArea_AndTheAreasAreLarge()
+    {
+        var mesh = MakeSquareMesh();
+        var room = MakeMonsterRoom(Kind(1, "Wolf"), Kind(2, "Boar"));
+        var areas = SpawnAreas.For(mesh, 0, room);
+        Assert.Equal([1, 2], areas.Select(a => a.MonsterId));
+        Assert.True(Vector2.Distance(areas[0].Anchor, areas[1].Anchor) > 60f);   // far apart: big halves
+
+        var spawned = Enumerable.Range(0, 10).SelectMany(s => MonsterSpawner.Spawn(mesh, 0, room, new Random(s))).ToList();
+        Assert.All(spawned, m => Assert.Equal(m.Template.Id, SpawnAreas.AreaOf(areas, m.Position)));
+        Assert.Contains(spawned, m => m.Template.Id == 1);
+        Assert.Contains(spawned, m => m.Template.Id == 2);
+
+        // Each area covers a good share of the room: sample the face.
+        var rng = new Random(9);
+        var samples = Enumerable.Range(0, 2000).Select(_ => new Vector2(rng.NextSingle() * 120, rng.NextSingle() * 120)).ToList();
+        Assert.All(areas, a => Assert.InRange(samples.Count(p => SpawnAreas.AreaOf(areas, p) == a.MonsterId) / 2000f, 0.2f, 0.8f));
     }
 
     [Fact]
     public void RoomWithNoMonsterTemplatesSpawnsNothing()
     {
-        var mesh = MakeSquareMesh();
         var room = new Room("Test Room", "") { HasMonsters = true, Monsters = [] };
-        var zones = new[] { new SpawnZone(new System.Numerics.Vector2(5, 5), 3f) };
-
-        Assert.Empty(MonsterSpawner.Spawn(mesh, 0, room, zones));
+        Assert.Empty(MonsterSpawner.Spawn(MakeSquareMesh(), 0, room));
+        Assert.Empty(SpawnAreas.For(MakeSquareMesh(), 0, room));
     }
 
     [Fact]
     public void SameSeed_GivesTheSameSpawns()
     {
-        var mesh  = MakeSquareMesh();
-        var room  = MakeMonsterRoom();
-        var zones = new[] { new SpawnZone(new System.Numerics.Vector2(5, 5), 3f) };
-
-        var a = MonsterSpawner.Spawn(mesh, 0, room, zones, new Random(42));
-        var b = MonsterSpawner.Spawn(mesh, 0, room, zones, new Random(42));
-
-        Assert.Equal(a.Select(s => s.Position), b.Select(s => s.Position));
-    }
-
-    // ── SpawnZoneLayout ───────────────────────────────────────────────────────
-
-    [Fact]
-    public void Layout_GivesMonsterFacesOneOrTwoClearingsInsideTheFace()
-    {
-        var mesh   = MakeSquareMesh();
-        var layout = SpawnZoneLayout.Build(mesh, _ => true);
-
-        var zones = layout.GetZones(0);
-        Assert.InRange(zones.Count, 1, 2);
-        Assert.All(zones, z => Assert.Equal(0, mesh.FindFaceIndex(z.Center)));
+        var mesh = MakeSquareMesh();
+        var room = MakeMonsterRoom(Kind(1, "A"), Kind(2, "B"));
+        var a = MonsterSpawner.Spawn(mesh, 0, room, new Random(42));
+        var b = MonsterSpawner.Spawn(mesh, 0, room, new Random(42));
+        Assert.Equal(a.Select(s => (s.Template.Id, s.Position)), b.Select(s => (s.Template.Id, s.Position)));
     }
 
     [Fact]
-    public void Layout_FacesWhoseRoomHasNoMonsters_GetNoClearings()
-        => Assert.Empty(SpawnZoneLayout.Build(MakeSquareMesh(), _ => false).GetZones(0));
-
-    [Fact]
-    public void Layout_IsDeterministic_SoClientAndServerAgree()
+    public void Areas_AreDeterministic_OnTheRealMap_SoClientAndRealmAgree()
     {
-        // Option A: the server spawns monsters in these clearings, the client draws them. Both
-        // build the layout independently from the same navmesh, so it must come out identical.
         var mesh = WorldData.LoadNavMesh();
-        var a = SpawnZoneLayout.Build(mesh, _ => true);
-        var b = SpawnZoneLayout.Build(mesh, _ => true);
-
-        Assert.NotEmpty(a.All);
-        Assert.Equal(a.All.SelectMany(f => f.Zones), b.All.SelectMany(f => f.Zones));
-        Assert.All(a.All, f => Assert.All(f.Zones, z => Assert.Equal(f.FaceIndex, mesh.FindFaceIndex(z.Center))));
+        var room = MakeMonsterRoom(Kind(1, "A"), Kind(2, "B"), Kind(3, "C"));
+        var faces = Enumerable.Range(0, mesh.Faces.Length).Where(f => mesh.Faces[f].RoomId is not null).Take(20).ToList();
+        foreach (int f in faces)
+        {
+            var a = SpawnAreas.For(mesh, f, room);
+            Assert.Equal(a, SpawnAreas.For(mesh, f, room));
+            Assert.All(a, x => Assert.Equal(f, mesh.FindFaceIndex(x.Anchor)));
+        }
     }
 }

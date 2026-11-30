@@ -30,7 +30,7 @@ public partial class WorldScreen
     private void DrawNpcLabels(SpriteBatch sb)
     {
         var gd = ScreenManager.Instance.GraphicsDevice;
-        foreach (var npc in _npcs)
+        foreach (var npc in _visibleNpcs)
         {
             // Project a point 2.1 units above the NPC's feet to screen space
             Vector3 worldTop = npc.Position + new Vector3(0f, 2.15f, 0f);
@@ -100,7 +100,7 @@ public partial class WorldScreen
     {
         var gd = ScreenManager.Instance.GraphicsDevice;
 
-        foreach (var node in _gatherNodes)
+        foreach (var node in _visibleGatherNodes)
         {
             float topOffset = node.Type == GatheringType.Tree ? 3.2f : 1.0f;
             Vector3 worldTop = node.Position + new Vector3(0f, topOffset, 0f);

@@ -42,7 +42,7 @@ public class WorldSimTests
 
     private bool _room2Open = true;
 
-    private WorldSim NewSim() => new(Mesh, SpawnZoneLayout.Build(Mesh, id => id is 1 or 3),
+    private WorldSim NewSim() => new(Mesh,
         roomById: id => id switch { 1 => MonsterRoom, 2 => SafeRoom, 3 => PlainsRoom, _ => null },
         canEnter: (_, room) => room != SafeRoom || _room2Open,
         rng:      new Random(1));
@@ -199,7 +199,7 @@ public class WorldSimTests
     [Fact]
     public void Monsters_RollTheirAttacks_TheRoguesInstinctDodgesThem()
     {
-        var sim = new WorldSim(Mesh, SpawnZoneLayout.Build(Mesh, id => id == 1),
+        var sim = new WorldSim(Mesh,
             roomById: id => id == 1 ? MonsterRoom : null, canEnter: (_, _) => true,
             rng: new FixedRandom(0.999f));
         var rogue = new Character("Rogue", new Stats()) { Class = CharacterClass.Rogue };
@@ -718,5 +718,54 @@ public class WorldSimTests
         sim.AddPlayer(2, Knight("Near"), m.Position + new Vector2(0f, 3f));
         sim.Tick(0.1f);
         Assert.Equal(2, m.TargetId);
+    }
+    // ── Neighbouring rooms ────────────────────────────────────────────────────
+
+    [Fact]
+    public void TheRoomsNextToThePlayer_AreLoadedAndAlive()
+    {
+        var sim = NewSim();
+        var p = sim.AddPlayer(1, Knight(), new Vector2(150, 50));       // face 1, between faces 0 and 2
+        Assert.Equal([0, 1, 2], sim.ActiveFaces().Order());
+
+        // A monster killed next door respawns while the player stands in the room beside it.
+        var m = sim.MonstersOnFace(0)[0];
+        m.Data.CurrentHealth = 0;
+        TickFor(sim, 1f);
+        Assert.True(m.IsRespawning);
+        TickFor(sim, 61f, step: 0.5f);
+        Assert.True(m.IsAlive);
+    }
+
+    [Fact]
+    public void TheSnapshot_CarriesTheNeighbouringRoomsMonsters_WithTheirFace()
+    {
+        var sim = NewSim();
+        var p = sim.AddPlayer(1, Knight(), new Vector2(150, 50));
+        var snap = WorldMessages.Snapshot(sim, p, tick: 1, timeOfDay: 0f, lastInputSeq: 0);
+        Assert.Contains(snap.Monsters, m => m.Face == 0);
+        Assert.Contains(snap.Monsters, m => m.Face == 2);
+        Assert.Equal(sim.MonstersOnFace(0).Count + sim.MonstersOnFace(2).Count, snap.Monsters.Count);
+    }
+
+    [Fact]
+    public void AMonsterInTheNextRoom_IsWalkedTo_NotHitFromAcrossTheBorder()
+    {
+        var sim = NewSim();
+        var c = Knight();
+        var p = sim.AddPlayer(1, c, new Vector2(100.6f, 50));          // face 1, right at the border
+        var m = sim.MonstersOnFace(0)[0];
+        m.Position = new Vector2(99.6f, 50);                             // face 0, a step away
+        int hp = m.Data.CurrentHealth;
+
+        sim.SetTarget(1, m);
+        sim.StartAutoAttack(1);
+        sim.Tick(0.05f);
+        Assert.Equal(hp, m.Data.CurrentHealth);                         // not from the other room
+        Assert.True(p.Position.X < 100.6f);                              // walking over instead
+
+        var events = TickFor(sim, 3f);
+        Assert.Equal(0, p.Face);
+        Assert.True(m.Data.CurrentHealth < hp || events.OfType<MissedEvent>().Any() || events.OfType<DodgedEvent>().Any());
     }
 }

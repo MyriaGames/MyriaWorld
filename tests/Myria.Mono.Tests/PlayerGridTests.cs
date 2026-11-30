@@ -15,7 +15,7 @@ public class PlayerGridTests
         [new(-1000, -1000), new(1000, -1000), new(1000, 1000), new(-1000, 1000)],
         [new NavFace { VertexIndices = [0, 1, 2, 3] }]);
 
-    private static WorldSim NewSim() => new(Big, SpawnZoneLayout.Build(Big, _ => false), _ => null, (_, _) => true);
+    private static WorldSim NewSim() => new(Big, _ => null, (_, _) => true);
 
     [Fact]
     public void PlayersWithin_MatchesAPlainScan_ForAnyRadius_AndAfterMoves()

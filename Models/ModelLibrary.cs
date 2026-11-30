@@ -34,6 +34,15 @@ public sealed class SceneryConfig
     public int HousesPerTownFace { get; init; }
     /// <summary>Props of kind "dungeon" scattered over each cave/dungeon face.</summary>
     public int DungeonPropsPerFace { get; init; }
+    /// <summary>Town walls (world.json "walls"): the straight piece and the tower model, scaled to
+    /// the wall's thickness and tower size from the navmesh data.</summary>
+    public TownWallModels? TownWall { get; init; }
+}
+
+public sealed class TownWallModels
+{
+    public string Wall  { get; init; } = "";
+    public string Tower { get; init; } = "";
 }
 
 /// <summary>Data/models/models.json: which model players (by class), NPCs and monsters use.</summary>
@@ -148,7 +157,9 @@ public sealed class ModelLibrary
             var cfg = ModelConfig.Parse(File.ReadAllText(json));
             var jobs = new List<Action>();
             foreach (var f in cfg.Animations) jobs.Add(() => ClipFile(Path.Combine(root, f)));
-            foreach (var f in cfg.Scenery.Kinds.Values.SelectMany(k => k.Models).Concat(cfg.Scenery.Buildings.Values).Distinct())
+            var wallFiles = cfg.Scenery.TownWall is { } tw ? new[] { tw.Wall, tw.Tower } : [];
+            foreach (var f in cfg.Scenery.Kinds.Values.SelectMany(k => k.Models).Concat(cfg.Scenery.Buildings.Values)
+                         .Concat(wallFiles).Where(f => f.Length > 0).Distinct())
                 jobs.Add(() => SceneryFile(Path.Combine(root, f)));
             foreach (var n in FigureNames(cfg)) jobs.Add(() => CharacterFile(ModelPath(root, n)));
             Parallel.ForEach(jobs, job => job());

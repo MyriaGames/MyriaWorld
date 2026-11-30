@@ -116,6 +116,7 @@
     "buildingWidth": 11,
     "facing": 0,
     "housesPerTownFace": 2,
-    "dungeonPropsPerFace": 6
+    "dungeonPropsPerFace": 6,
+    "townWall": { "wall": "buildings/wall_straight.glb", "tower": "buildings/wall_tower.glb" }
   }
 }

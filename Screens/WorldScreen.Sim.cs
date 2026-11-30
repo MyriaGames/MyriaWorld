@@ -322,25 +322,24 @@ public partial class WorldScreen
 
         // Waypoint discovery is the simulation's (WaypointDiscoveredEvent), the realm's online.
 
-        // Swap monster list to the current face's pool (spawn if first visit)
+        // The current face and the rooms next to it are loaded: their monsters (spawned on first need),
+        // NPCs and gather nodes are all there; talking and gathering stay with this face.
         _monsters = GetOrSpawnMonsters(faceIndex);
-
-        // Swap NPC list for this face
         _npcs = GetOrSpawnNpcs(faceIndex);
-
-        // Swap gather node list for this face
+        _visibleNpcs = _navMesh.WithNeighbours(faceIndex).SelectMany(GetOrSpawnNpcs).ToList();
         _gatherNodes = GetOrSpawnGatherNodes(faceIndex);
+        _visibleGatherNodes = _navMesh.WithNeighbours(faceIndex).SelectMany(GetOrSpawnGatherNodes).ToList();
 
         // Clear any target that no longer belongs to this face
         if (_target != null && !_monsters.Contains(_target))
             _target = null;
     }
 
-    /// <summary>Views of the monsters on a face. The sim decides which monsters exist (spawning them
-    /// on first visit, at any time of day).</summary>
+    /// <summary>Views of the monsters on a face and its neighbours. The sim decides which monsters exist
+    /// (spawning them on first need, at any time of day).</summary>
     private List<WorldMonster> GetOrSpawnMonsters(int faceIndex)
     {
-        var sims = _host.MonstersOnFace(faceIndex);
+        var sims = _navMesh.WithNeighbours(faceIndex).SelectMany(_host.MonstersOnFace).ToList();
         // Online, monster mirrors come and go with snapshots: forget the views of ones that left.
         if (Online && _monsterViews.Count > sims.Count)
             foreach (var gone in _monsterViews.Keys.Where(k => !sims.Contains(k)).ToList())
@@ -448,7 +447,10 @@ public partial class WorldScreen
         float         bestDist = float.MaxValue;
         Vector3       flat     = new(_pos.X, 0f, _pos.Z);
 
-        foreach (var m in _monsters)
+        // Monsters in this room first; the next room's only when none is left here.
+        var pool = _monsters.Any(m => m.IsAlive && m != _target && m.SpawnFace == _currentFace)
+            ? _monsters.Where(m => m.SpawnFace == _currentFace) : _monsters;
+        foreach (var m in pool)
         {
             if (!m.IsAlive || m == _target) continue;
             float d = Vector3.Distance(flat, new Vector3(m.Position.X, 0f, m.Position.Z));
@@ -466,9 +468,9 @@ public partial class WorldScreen
         float cosP      = MathF.Cos(_camPitch);
         Vector3 headPos = _pos + new Vector3(0f, 1.4f, 0f);
         Vector3 camOff  = new Vector3(
-            MathF.Sin(_camYaw) * cosP * CamDist,
-           -MathF.Sin(_camPitch) * CamDist,
-            MathF.Cos(_camYaw) * cosP * CamDist);
+            MathF.Sin(_camYaw) * cosP * _camDist,
+           -MathF.Sin(_camPitch) * _camDist,
+            MathF.Cos(_camYaw) * cosP * _camDist);
 
         Matrix view = Matrix.CreateLookAt(headPos + camOff, headPos, Vector3.Up);
         Matrix proj = Matrix.CreatePerspectiveFieldOfView(

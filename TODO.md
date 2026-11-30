@@ -164,5 +164,9 @@ Multiplayer (Networking Architecture + Multiplayer Gameplay, above) was delibera
 | AS7 | Closer creature models | ⬜ Open | Placeholders where the packs have nothing fitting: spiders, viper, grotto crab, boar, stag, cave bat. Swap in models.json when better free models are found. |
 | AS8 | Remaining box props | ⬜ Open | Mushrooms, roots, timber, benches, pillars, stalactites and the cave/dungeon dressing are still procedural (no matching models in the current packs). |
 | AS9 | Melee attack animation | ⬜ Open | KayKit's free animations have no melee swing; attacks use "Interact". |
+| WR1 | Town walls | ✅ Done | world.json `walls` (Royas: gates north and south); solid for players and monsters (`Navigation/Walls`, checked in `Movement.Step` and `SimMonster`), KayKit wall and tower models scaled to the same numbers (`SceneryPlacer.PlaceTownWalls`, plain blocks without models). |
+| WR2 | Neighbouring rooms loaded | ✅ Done | The player's face and its neighbours (`NavMesh.Neighbours`) are active: monsters there spawn and advance, are sent in snapshots (`MonsterState.Face`) and drawn with their NPCs and gather nodes. Players only hit monsters on their own face: one next door is walked to first. |
+| WR3 | Monster spawn areas | ✅ Done | Monsters spread over the whole room, each kind in its own large area (`Spawning/SpawnAreas`: one anchor per kind, nearest-anchor regions), 6-16 per room by size; the ground clearings and their decals are gone. |
+| WR4 | Camera zoom | ✅ Done | Mouse wheel over the world zooms between the old fixed distance (7, the farthest) and just behind the head (1.2), easing smoothly (`WorldScreen.ZoomTarget`). |
 
-_Last updated: 2026-11-29 (play-test feedback, assets)_
+_Last updated: 2026-11-30 (town walls, neighbouring rooms, spawn areas)_

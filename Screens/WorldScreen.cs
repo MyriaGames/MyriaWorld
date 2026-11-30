@@ -34,8 +34,6 @@ public partial class WorldScreen : Screen
     private NavMeshRenderer   _navRenderer  = null!;
     private WorldDecorations  _decorations  = null!;
     private WorldPaths        _paths        = null!;
-    private SpawnZoneDecals   _spawnZones   = null!;
-    private SpawnZoneLayout   _spawnLayout  = null!; // shared with the future Mono realm (Myria.Mono.Lib)
 
     // Character mesh
     private VertexPositionColorTexture[] _playerVerts = null!;
@@ -93,7 +91,7 @@ public partial class WorldScreen : Screen
     private readonly Dictionary<SimMonster, WorldMonster> _monsterViews = new();
 
     // ── Monster state ─────────────────────────────────────────────────────────
-    private List<WorldMonster> _monsters = new();   // views of the monsters on the current face
+    private List<WorldMonster> _monsters = new();   // views of the monsters on the current face and its neighbours
 
     /// <summary>The player's target, as its client view. Setting it tells the sim.</summary>
     private WorldMonster? _target
@@ -104,7 +102,8 @@ public partial class WorldScreen : Screen
 
     // ── NPC state ─────────────────────────────────────────────────────────────
     private readonly Dictionary<int, List<WorldNpc>> _faceNpcs = new();
-    private List<WorldNpc> _npcs      = new();
+    private List<WorldNpc> _npcs      = new();          // on the current face: the ones to talk to
+    private List<WorldNpc> _visibleNpcs = new();        // current face and neighbours: drawn and labelled
     private WorldNpc?      _nearbyNpc;       // NPC within interact range
     private WorldNpc?      _npcDialog;       // NPC whose panel is currently open
 
@@ -115,7 +114,8 @@ public partial class WorldScreen : Screen
 
     // ── Gather node state ─────────────────────────────────────────────────────
     private readonly Dictionary<int, List<WorldGatherNode>> _faceGatherNodes = new();
-    private List<WorldGatherNode> _gatherNodes = new();
+    private List<WorldGatherNode> _gatherNodes = new();          // on the current face: the ones to gather
+    private List<WorldGatherNode> _visibleGatherNodes = new();   // current face and neighbours: drawn and labelled
     private WorldGatherNode?      _nearbyNode;
     private string         _npcDialogFeedback = "";
     private float          _npcDialogFeedbackTimer;
@@ -172,6 +172,9 @@ public partial class WorldScreen : Screen
     // Guild interiors' walls (MP7 slice 3), built once.
     private VertexPositionColor[] _interiorVerts = [];
     private int[]                 _interiorIdx   = [];
+    // Plain town walls, only when the wall models are missing (otherwise they are in the scenery batch).
+    private VertexPositionColor[] _townWallVerts = [];
+    private int[]                 _townWallIdx   = [];
 
     // ── Buildings (NPC placement) ─────────────────────────────────────────────
     private IReadOnlyList<WorldBuilding> _buildings = [];
@@ -223,7 +226,12 @@ public partial class WorldScreen : Screen
     // ── Camera ────────────────────────────────────────────────────────────────
     private float _camYaw   = 0f;
     private float _camPitch = -0.35f;
-    private const float CamDist   = 7f;
+    // Mouse-wheel zoom: from the default distance (the farthest) in to just behind the head.
+    public  const float MaxCamDist = 7f;
+    public  const float MinCamDist = 1.2f;
+    private const float ZoomStep   = 0.8f;   // per wheel notch
+    private float _camDist       = MaxCamDist;   // drawn (eases toward the target)
+    private float _camDistTarget = MaxCamDist;
     private const float MouseSens = 0.004f;
 
     // ── Camera matrices (set in Draw, used in HUD for NPC name projection) ────
@@ -308,10 +316,6 @@ public partial class WorldScreen : Screen
         _decorations.Build(gd, _navMesh, _heights, _scenery);
         _paths = new WorldPaths();
         _paths.Build(gd, _navMesh, _heights);
-        _spawnLayout = SpawnZoneLayout.Build(_navMesh,
-            roomId => WorldDataService.GetRoom(roomId) is { Monsters.Count: > 0 });
-        _spawnZones = new SpawnZoneDecals();
-        _spawnZones.Build(gd, _navMesh, _heights, _spawnLayout);
         (_buildings, _waypoints) = WorldDecorationSpawner.Build(_navMesh, _heights);
         (_interiorVerts, _interiorIdx) = InteriorWalls.Build(_navMesh);
         _plots = Myria.Mono.Lib.Navigation.GuildPlots.From(_navMesh);
@@ -341,10 +345,13 @@ public partial class WorldScreen : Screen
             var clear = _worldNpcs.Select(n => new Vector2(n.Position.X, n.Position.Z))
                 .Concat(_waypoints.Select(w => new Vector2(w.Position.X, w.Position.Z)))
                 .Concat(_buildings.Select(b => new Vector2(b.CenterX, b.CenterZ))).ToList();
+            if (!_scenery.PlaceTownWalls(_navMesh, _heights))
+                (_townWallVerts, _townWallIdx) = TownWallMesh.Build(_navMesh, _heights);
             _scenery.PlaceTownHouses(_navMesh, _heights, clear);
             _scenery.PlaceDungeonDressing(_navMesh, _heights, clear);
             _scenery.Batch.Build(gd);
         }
+        else (_townWallVerts, _townWallIdx) = TownWallMesh.Build(_navMesh, _heights);
         ComputeSkillBarBounds();
 
         _questLogOverlay.Tracked   += q => _trackedQuest = q;
@@ -385,7 +392,7 @@ public partial class WorldScreen : Screen
 
             // Offline the world simulation (Myria.Mono.Lib) runs here, in-process, with the local
             // player as its only player; the Mono realm runs the same WorldSim for everyone.
-            var sim = new WorldSim(_navMesh, _spawnLayout,
+            var sim = new WorldSim(_navMesh,
                 roomById:  WorldDataService.GetRoom,
                 canEnter:  WorldDataService.CanEnter,
                 waypoints: Waypoints.Build(_navMesh));
@@ -432,7 +439,6 @@ public partial class WorldScreen : Screen
         _decorations.Dispose();
         _scenery?.Batch.Dispose();
         _paths.Dispose();
-        _spawnZones.Dispose();
     }
 
     private void OnLevelUp(object? sender, LevelUpEventArgs e)
@@ -748,6 +754,12 @@ public partial class WorldScreen : Screen
         }
         _lastMousePos = new Point(ms.X, ms.Y);
 
+        // Mouse wheel on the world (not UI) → zoom in or out.
+        int wheel = ms.ScrollWheelValue - _prevMouse.ScrollWheelValue;
+        if (wheel != 0 && !IsOverUI(ms.X, ms.Y))
+            _camDistTarget = ZoomTarget(_camDistTarget, wheel);
+        _camDist = MathHelper.Lerp(_camDist, _camDistTarget, 1f - MathF.Exp(-12f * dt));
+
         // Left-click on world (not UI) → ray-pick / double-click auto-attack
         bool leftClicked = ms.LeftButton == ButtonState.Released
                         && _prevMouse.LeftButton == ButtonState.Pressed
@@ -879,6 +891,11 @@ public partial class WorldScreen : Screen
     private KeyboardState _prevKb;
     private bool WasKeyJustPressed(KeyboardState current, Keys key)
         => current.IsKeyDown(key) && !_prevKb.IsKeyDown(key);
+
+    /// <summary>Where a wheel turn moves the zoom: one step per notch (120 units), in for a
+    /// positive turn, kept between <see cref="MinCamDist"/> and <see cref="MaxCamDist"/>.</summary>
+    public static float ZoomTarget(float current, int wheelDelta) =>
+        MathHelper.Clamp(current - wheelDelta / 120f * ZoomStep, MinCamDist, MaxCamDist);
 
     private bool IsOverUI(int x, int y) =>
         _questLogOverlay.IsOpen || _skillBarBounds.Contains(x, y);

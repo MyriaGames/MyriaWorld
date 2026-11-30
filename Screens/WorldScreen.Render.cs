@@ -49,9 +49,9 @@ public partial class WorldScreen
         float cosP     = MathF.Cos(_camPitch);
         Vector3 headPos = _pos + new Vector3(0f, 1.4f, 0f);
         Vector3 camOff  = new Vector3(
-            MathF.Sin(_camYaw) * cosP * CamDist,
-           -MathF.Sin(_camPitch) * CamDist,
-            MathF.Cos(_camYaw) * cosP * CamDist);
+            MathF.Sin(_camYaw) * cosP * _camDist,
+           -MathF.Sin(_camPitch) * _camDist,
+            MathF.Cos(_camYaw) * cosP * _camDist);
 
         Matrix view = Matrix.CreateLookAt(headPos + camOff, headPos, Vector3.Up);
         Matrix proj = Matrix.CreatePerspectiveFieldOfView(
@@ -75,7 +75,6 @@ public partial class WorldScreen
         // Worn dirt path strips connecting rooms, and monster-spawn clearing decals —
         // both drawn flush against the floor, before props/characters on top of them.
         _paths.Draw(gd, _effect);
-        _spawnZones.Draw(gd, _effect);
 
         // Every prop/character mesh below shares the same neutral grain texture,
         // multiplied by each mesh's own per-face vertex-color shading.
@@ -85,8 +84,8 @@ public partial class WorldScreen
         _decorations.Draw(gd, _effect);
         _scenery?.Batch.Draw(gd, _effect);
 
-        // NPCs
-        foreach (var npc in _npcs)
+        // NPCs (this room and the next ones)
+        foreach (var npc in _visibleNpcs)
         {
             if (npc.Avatar is { } npcAvatar)
             {
@@ -104,8 +103,8 @@ public partial class WorldScreen
             }
         }
 
-        // Gather nodes
-        foreach (var node in _gatherNodes)
+        // Gather nodes (this room and the next ones)
+        foreach (var node in _visibleGatherNodes)
         {
             _effect.World = Matrix.CreateTranslation(node.Position);
             foreach (var pass in _effect.CurrentTechnique.Passes)
@@ -217,6 +216,16 @@ public partial class WorldScreen
                 pass.Apply();
                 gd.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _interiorVerts, 0, _interiorVerts.Length,
                                              _interiorIdx, 0, _interiorIdx.Length / 3);
+            }
+        }
+        if (_townWallIdx.Length > 0)
+        {
+            _effect.World = Matrix.Identity;
+            foreach (var pass in _effect.CurrentTechnique.Passes)
+            {
+                pass.Apply();
+                gd.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _townWallVerts, 0, _townWallVerts.Length,
+                                             _townWallIdx, 0, _townWallIdx.Length / 3);
             }
         }
         _effect.TextureEnabled = true;

@@ -31,7 +31,7 @@ public class WorldMessagesTests
     private static readonly Room Woods  = new("Woods", "") { Id = 1, HasMonsters = true, Monsters = [Goblin()] };
     private static readonly Room Meadow = new("Meadow", "") { Id = 2, HasMonsters = true, Monsters = [Goblin()] };
 
-    private static WorldSim NewSim() => new(Mesh, SpawnZoneLayout.Build(Mesh, _ => true),
+    private static WorldSim NewSim() => new(Mesh,
         roomById: id => id switch { 1 => Woods, 2 => Meadow, _ => null },
         canEnter: (_, _) => true, rng: new Random(3));
 
@@ -62,13 +62,12 @@ public class WorldMessagesTests
     }
 
     [Fact]
-    public void Snapshot_HasThePlayer_AndOnlyTheMonstersOnItsFace()
+    public void Snapshot_HasThePlayer_AndTheMonstersOfItsFaceAndTheNextRoom()
     {
         var sim = NewSim();
         var c = Knight();
         var p = sim.AddPlayer(1, c, new Vector2(10, 20));
         var mine = sim.MonstersOnFace(0);
-        sim.MonstersOnFace(1);                       // spawned, but elsewhere
         sim.SetTarget(1, mine[0]);
 
         var snap = WorldMessages.Snapshot(sim, p, tick: 7, timeOfDay: 0.5f, lastInputSeq: 3);
@@ -80,7 +79,10 @@ public class WorldMessagesTests
         Assert.Equal(0, snap.Self.Face);
         Assert.Equal(c.CurrentHealth, snap.Self.Hp);
         Assert.Equal(mine[0].Id, snap.Self.TargetId);
-        Assert.Equal(mine.Select(m => m.Id).OrderBy(x => x), snap.Monsters.Select(m => m.Id).OrderBy(x => x));
+        // Its own face's monsters and the next room's (face 1 borders face 0), each with its face.
+        var next = sim.MonstersOnFace(1);
+        Assert.Equal(mine.Concat(next).Select(m => m.Id).OrderBy(x => x), snap.Monsters.Select(m => m.Id).OrderBy(x => x));
+        Assert.All(snap.Monsters, m => Assert.Equal(mine.Any(x => x.Id == m.Id) ? 0 : 1, m.Face));
         Assert.All(snap.Monsters, m => Assert.Equal(5, m.TemplateId));
     }
 

@@ -55,8 +55,8 @@ public partial class WorldScreen
 
         if (_currentRoom?.HasMonsters == true)
         {
-            int alive      = _monsters.Count(m => m.IsAlive);
-            int respawning = _monsters.Count(m => m.IsRespawning);
+            int alive      = _monsters.Count(m => m.SpawnFace == _currentFace && m.IsAlive);
+            int respawning = _monsters.Count(m => m.SpawnFace == _currentFace && m.IsRespawning);
             string danger  = LF("mono.world.hostile_hud", alive, respawning);
             var dSz = Assets.FontSmall.MeasureString(danger);
             int dy = belowBars + (int)mSz.Y + 8;

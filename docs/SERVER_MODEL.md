@@ -182,7 +182,7 @@ P0 is client-side work that's useful even if server work starts later: it's the 
 | Part | Contents |
 |---|---|
 | `Navigation/` | `NavMesh`, `NavFace`, `NavMeshLoader`, `SpawnLocator` |
-| `Spawning/` | `MonsterSpawner` (returns plain `MonsterSpawn`s), `SpawnZoneLayout` (deterministic clearings) |
+| `Spawning/` | `MonsterSpawner` (returns plain `MonsterSpawn`s), `SpawnAreas` (deterministic per-kind areas of a face) |
 | `Monsters/` | `SimMonster` (behaviour with a list of `AiTarget`s: nearest target, stays on it, leash, respawn) |
 | `Combat/` | `CombatRules` (Lib's fight rules in real time: reach, time, and calls into Lib's `CombatSystem`/effects), `KillRewards` (XP, quest progress via Lib, loot) |
 | `Simulation/` | `WorldSim` (players, monsters per face, movement with access checks, auto-attack, skills, Lib effects (stun, silence, poison, buffs, lifesteal ...), dodges, death, mana regen, cooldowns), `SimPlayer`, `SimEvent`s |

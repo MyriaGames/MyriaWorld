@@ -113,6 +113,7 @@ public sealed class SceneryPlacer
                 var p = new Vector2(minX + rng.NextSingle() * (maxX - minX), minZ + rng.NextSingle() * (maxZ - minZ));
                 if (mesh.FindFaceIndex(new System.Numerics.Vector2(p.X, p.Y)) != fi) continue;
                 if (placed.Any(q => Vector2.DistanceSquared(p, q) < (width + 4f) * (width + 4f))) continue;
+                if (mesh.Walls.DistanceTo(new System.Numerics.Vector2(p.X, p.Y)) < width * 0.75f + 3f) continue;   // clear of town walls
                 var model = _lib.Scenery(k.Models[rng.Next(k.Models.Count)]);
                 if (model is null) continue;
                 var away = p - c;
@@ -157,6 +158,68 @@ public sealed class SceneryPlacer
                 count++;
             }
         }
+    }
+
+    /// <summary>The town walls (world.json "walls", the same data their collision comes from):
+    /// straight pieces along every solid stretch, scaled so their depth is the wall's thickness, and
+    /// a tower on every corner and beside every gate. False if the models are missing (the caller
+    /// draws plain walls instead).</summary>
+    public bool PlaceTownWalls(NavMesh mesh, float[] heights)
+    {
+        if (mesh.Walls.Walls.Count == 0) return true;
+        if (_cfg.TownWall is not { } tw || _lib.Scenery(tw.Wall) is not { } piece || _lib.Scenery(tw.Tower) is not { } tower)
+            return false;
+        foreach (var wall in mesh.Walls.Walls)
+        {
+            // The piece runs along its X axis; its Z depth is the wall body.
+            float scale = wall.Thickness / Math.Max(piece.Size.Z, 0.01f);
+            float pieceLen = piece.Size.X * scale;
+            foreach (var seg in wall.Segments)
+            {
+                var a = new Vector2(seg.A.X, seg.A.Y);
+                var b = new Vector2(seg.B.X, seg.B.Y);
+                float len = Vector2.Distance(a, b);
+                if (len < 0.01f) continue;
+                var along = (b - a) / len;
+                float yaw = MathF.Atan2(-along.Y, along.X);   // model X onto the wall's direction
+                int n = Math.Max(1, (int)MathF.Ceiling(len / pieceLen));
+                for (int i = 0; i < n; i++)                      // evenly spread, overlapping a little
+                    AddStatic(mesh, heights, piece, a + along * (len * (i + 0.5f) / n), scale, yaw);
+            }
+            float towerScale = wall.TowerSize / Math.Max(Math.Max(tower.Size.X, tower.Size.Z), 0.01f);
+            foreach (var t in wall.Towers)
+            {
+                // Square to the stretch of wall it stands on.
+                var seg = wall.Segments.MinBy(g => WallSet.DistanceToSegment(t, g.A, g.B));
+                float towerYaw = MathF.Atan2(-(seg.B.Y - seg.A.Y), seg.B.X - seg.A.X);
+                AddStatic(mesh, heights, tower, new Vector2(t.X, t.Y), towerScale, towerYaw);
+            }
+        }
+        return true;
+    }
+
+    private void AddStatic(NavMesh mesh, float[] heights, StaticModel model, Vector2 spot, float scale, float yaw)
+    {
+        int face = mesh.FindFaceIndex(new System.Numerics.Vector2(spot.X, spot.Y));
+        float y = face >= 0 ? TerrainHeights.GetHeight(heights, mesh, face, spot.X, spot.Y) : NearestHeight(mesh, heights, spot);
+        var center = new Vector3((model.Min.X + model.Max.X) * 0.5f, model.Min.Y, (model.Min.Z + model.Max.Z) * 0.5f);
+        Batch.Add(model, Matrix.CreateTranslation(-center) * Matrix.CreateScale(scale) * Matrix.CreateRotationY(yaw)
+                         * Matrix.CreateTranslation(new Vector3(spot.X, y, spot.Y)), Color.White);
+    }
+
+    /// <summary>Walls stand on the walkable area's edge, so half a piece can be off the mesh: use the
+    /// height a little way inward (toward the nearest face's centre).</summary>
+    private static float NearestHeight(NavMesh mesh, float[] heights, Vector2 spot)
+    {
+        for (float r = 1f; r <= 8f; r += 1f)
+            for (int k = 0; k < 8; k++)
+            {
+                float ang = k * MathF.Tau / 8f;
+                var p = new System.Numerics.Vector2(spot.X + MathF.Cos(ang) * r, spot.Y + MathF.Sin(ang) * r);
+                int f = mesh.FindFaceIndex(p);
+                if (f >= 0) return TerrainHeights.GetHeight(heights, mesh, f, p.X, p.Y);
+            }
+        return 0f;
     }
 
     private void AddBuilding(NavMesh mesh, float[] heights, StaticModel model, Vector2 spot, float scale, Vector2 away)

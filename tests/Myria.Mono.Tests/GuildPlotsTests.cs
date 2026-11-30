@@ -55,7 +55,7 @@ public class GuildPlotsTests
     [Fact]
     public void TheFaceGate_StopsWalkingIntoALockedRoom()
     {
-        var sim = new WorldSim(Mesh, SpawnZoneLayout.Build(Mesh, _ => false), _ => null, (_, _) => true);
+        var sim = new WorldSim(Mesh, _ => null, (_, _) => true);
         var p = sim.AddPlayer(1, new Character("Gate", new Stats()) { Class = CharacterClass.Knight }, Plots.EntrySpot(0));
         int deposit = Plots.FaceOf(0, GuildRoomType.Deposit);
         sim.CanEnterFace = (_, face) => face != deposit;

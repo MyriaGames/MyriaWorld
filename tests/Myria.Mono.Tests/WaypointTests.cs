@@ -27,7 +27,7 @@ public class WaypointTests
             new NavFace { VertexIndices = [2, 3, 7, 6], RoomId = 9,  Terrain = "city" },
         ]);
 
-    private static WorldSim NewSim() => new(Mesh, SpawnZoneLayout.Build(Mesh, _ => false),
+    private static WorldSim NewSim() => new(Mesh,
         roomById: _ => null, canEnter: (_, _) => true, rng: new Random(1),
         waypoints: Waypoints.Build(Mesh));
 
