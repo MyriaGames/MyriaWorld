@@ -26,6 +26,13 @@ public class AppSettings
     /// <summary>Id of the realm last joined (SV3), preselected on the realm screen.</summary>
     public string LastRealmId { get; set; } = "";
 
+    /// <summary>The quest each character shows in the HUD tracker: "realm id/name" (or
+    /// "offline/name") to quest id.</summary>
+    public Dictionary<string, string> TrackedQuests { get; set; } = new();
+
+    /// <summary>Each character's hotbar, under the same key as <see cref="TrackedQuests"/>.</summary>
+    public Dictionary<string, Myria.Mono.UI.HotbarLayout> Hotbars { get; set; } = new();
+
     public static readonly (int W, int H, string Label)[] Resolutions =
     {
         (1280,  720, "1280 × 720   (HD)"),

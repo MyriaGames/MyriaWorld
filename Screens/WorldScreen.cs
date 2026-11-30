@@ -162,6 +162,19 @@ public partial class WorldScreen : Screen
     private readonly List<WorldNpc>    _worldNpcs         = new();
     private readonly DialogueOverlay   _dialogueOverlay   = new();
     private readonly QuestLogOverlay   _questLogOverlay   = new();
+    private readonly CharacterOverlay  _characterWindow   = new();
+    private readonly JobsOverlay       _jobsWindow        = new();
+    private bool _characterOpen;
+    private bool _jobsOpen;
+    private readonly SkillsOverlay     _skillsWindow      = new();
+    private bool _skillsOpen;
+
+    // The hotbar (skills and items, per character) and a slot being pressed or dragged.
+    private Hotbar _hotbar = new();
+    private bool   _hotbarLoaded;
+    private (int Slot, Point Start)? _hotbarPress;
+    private bool   _hotbarDragging;
+    private float  _itemCooldown;   // seconds until the next item in a fight (shown on the bar)
     private readonly ZoneTransitionOverlay _zoneOverlay   = new();
     private readonly DayNightCycle     _dayNight          = new();
     private readonly WeatherSystem    _weather           = new();
@@ -197,7 +210,19 @@ public partial class WorldScreen : Screen
     private const float FootstepInterval = 0.38f;
 
     // ── Quest tracking ────────────────────────────────────────────────────────
-    private Quest? _trackedQuest;   // the active quest shown in the HUD
+    // The active quest shown in the HUD, by id (online the realm refills the quest list with new
+    // objects), kept per character in the settings; none or gone: the first active quest.
+    private string? _trackedQuestId;
+    private Quest? _trackedQuest => _player.ActiveQuests.FirstOrDefault(q => q.Id == _trackedQuestId) ?? _player.ActiveQuests.FirstOrDefault();
+    private string TrackKey => (_remote != null ? Myria.Mono.Services.SettingsService.Current.LastRealmId : "offline") + "/" + _player.Name;
+
+    private void TrackQuest(string? questId)
+    {
+        _trackedQuestId = questId;
+        var all = Myria.Mono.Services.SettingsService.Current.TrackedQuests;
+        if (questId is null) all.Remove(TrackKey); else all[TrackKey] = questId;
+        Myria.Mono.Services.SettingsService.Save();
+    }
 
     // ── Notifications ─────────────────────────────────────────────────────────
     private float  _roomNameTimer;
@@ -267,7 +292,6 @@ public partial class WorldScreen : Screen
 
     // ── HUD layout ────────────────────────────────────────────────────────────
     private int       _sw, _sh;
-    private Rectangle _skillBarBounds;   // used for right-click UI-hit test
 
     // UI4: Inventory overlay
     private bool _showInventory;
@@ -352,14 +376,26 @@ public partial class WorldScreen : Screen
             _scenery.Batch.Build(gd);
         }
         else (_townWallVerts, _townWallIdx) = TownWallMesh.Build(_navMesh, _heights);
-        ComputeSkillBarBounds();
 
-        _questLogOverlay.Tracked   += q => _trackedQuest = q;
+        _questLogOverlay.Tracked   += q => TrackQuest(q.Id);
+        _questLogOverlay.Accepted  += q =>
+            _runner.Run(_actions.AcceptQuestAsync(q.Id), r =>
+            {
+                if (r.Success) AddFloatText(LF("mono.world.quest_accepted", WorldDataService.Localize(q.Name)), Theme.GoldSoft);
+                _questLogOverlay.Refresh();
+            });
+        _questLogOverlay.Returned  += q =>
+            _runner.Run(_actions.TurnInQuestAsync(q.Id), r =>
+            {
+                if (r.Success) AddFloatText(LF("mono.world.quest_returned", WorldDataService.Localize(q.Name)), new Color(120, 220, 80));
+                else AddFloatText(L(r.Reason == "rewards_dont_fit" ? "mono.qlog.rewards_dont_fit" : "mono.qlog.cannot_return"), Theme.Error);
+                _questLogOverlay.Refresh();
+            });
         _questLogOverlay.Abandoned += q =>
             _runner.Run(_actions.AbandonQuestAsync(q.Id), r =>
             {
                 if (!r.Success) return;   // already gone (e.g. turned in meanwhile)
-                if (_trackedQuest?.Id == q.Id) _trackedQuest = null;
+                if (_trackedQuestId == q.Id) TrackQuest(null);
                 _questLogOverlay.QuestRemoved();
                 AddFloatText(LF("mono.world.quest_abandoned", WorldDataService.Localize(q.Name)), Theme.ForegroundDim);
             });
@@ -411,6 +447,13 @@ public partial class WorldScreen : Screen
         // Cursor is always visible — camera rotates only while RMB is held
         Game1.Instance.IsMouseVisible = true;
         var ms = Mouse.GetState();
+        _trackedQuestId ??= Myria.Mono.Services.SettingsService.Current.TrackedQuests.GetValueOrDefault(TrackKey);
+        if (!_hotbarLoaded)
+        {
+            _hotbar = Hotbar.Load(Myria.Mono.Services.SettingsService.Current.Hotbars.GetValueOrDefault(TrackKey), _player);
+            _hotbarLoaded = true;
+            SaveHotbar();
+        }
         _prevMouse    = ms;
         _lastMousePos = new Point(ms.X, ms.Y);
     }
@@ -516,6 +559,11 @@ public partial class WorldScreen : Screen
         var   ms = Mouse.GetState();
 
         _runner.Pump(); // deliver results of actions that completed since last frame (online only)
+        if (_itemCooldown > 0f) _itemCooldown = Math.Max(0f, _itemCooldown - dt);
+        if (_hotbarLoaded && _hotbar.Sync(_player)) SaveHotbar();   // a skill learned or a class changed
+
+        // The window icons (bottom right) work over every window but a trade, a talk or death.
+        if (HandleShortcutClick(ms)) { _prevMouse = ms; _prevKb = kb; return; }
 
         if (_remote != null)
         {
@@ -525,6 +573,7 @@ public partial class WorldScreen : Screen
             // The trade window blocks gameplay input while open (the world goes on).
             AnnounceGuildInvites();
             if (_remote.Trade is { } trade) { HandleTradeWindow(trade, ms, kb); _prevMouse = ms; _prevKb = kb; return; }
+            if (((_guildOpen && _remote.Guild != null) || (_friendsOpen && _remote.Friends != null)) && HandleSocialTabs(ms, kb)) { _prevMouse = ms; _prevKb = kb; return; }
             if (_guildOpen && _remote.Guild is { } guild) { HandleGuildWindow(guild, ms, kb, gt); _prevMouse = ms; _prevKb = kb; return; }
             if (_friendsOpen && _remote.Friends is { } friends) { HandleFriendsWindow(friends, ms, kb); _prevMouse = ms; _prevKb = kb; return; }
             // Shop windows too (MP6).
@@ -562,6 +611,29 @@ public partial class WorldScreen : Screen
             else
                 _questLogOverlay.Update(ms, _prevMouse);
 
+            _prevMouse = ms; _prevKb = kb; return;
+        }
+
+        // Skills window: modal too, but a skill dragged out of it lands on the hotbar.
+        if (_skillsOpen)
+        {
+            if (WasKeyJustPressed(kb, Keys.Escape)
+                || KeyBinding.WasJustPressed(kb, _prevKb, Myria.Mono.Services.SettingsService.Current.Keybindings.OpenSkills))
+                _skillsOpen = false;
+            else RunSkillsAction(_skillsWindow.Handle(ms, _prevMouse, _player, _hotbar));
+            _prevMouse = ms; _prevKb = kb; return;
+        }
+
+        // Character and jobs windows: modal like the quest log; their key or Escape closes them.
+        if (_characterOpen || _jobsOpen)
+        {
+            var wk = Myria.Mono.Services.SettingsService.Current.Keybindings;
+            bool clicked = ms.LeftButton == ButtonState.Released && _prevMouse.LeftButton == ButtonState.Pressed;
+            if (WasKeyJustPressed(kb, Keys.Escape)
+                || KeyBinding.WasJustPressed(kb, _prevKb, _characterOpen ? wk.OpenCharacter : wk.OpenJobs))
+                _characterOpen = _jobsOpen = false;
+            else if (clicked && _characterOpen) RunCharacterAction(_characterWindow.Click(ms.Position));
+            else if (clicked && _jobsOpen)      RunJobAction(_jobsWindow.Click(ms.Position));
             _prevMouse = ms; _prevKb = kb; return;
         }
 
@@ -648,8 +720,17 @@ public partial class WorldScreen : Screen
         if (KeyBinding.WasJustPressed(kb, _prevKb, kbb.OpenQuestLog)
             && !_showPause && !_showInventory && _npcDialog == null)
         {
-            _questLogOverlay.Open(_player, _trackedQuest ?? _player.ActiveQuests.FirstOrDefault());
+            _questLogOverlay.Open(_player, _trackedQuest);
             _prevMouse = ms; _prevKb = kb; return;
+        }
+
+        // OpenCharacter / OpenJobs / OpenSocial (rebindable)
+        if (!_showPause && !_showInventory && _npcDialog == null)
+        {
+            if (KeyBinding.WasJustPressed(kb, _prevKb, kbb.OpenCharacter)) { _characterOpen = true; _prevMouse = ms; _prevKb = kb; return; }
+            if (KeyBinding.WasJustPressed(kb, _prevKb, kbb.OpenJobs))      { _jobsOpen = true;      _prevMouse = ms; _prevKb = kb; return; }
+            if (KeyBinding.WasJustPressed(kb, _prevKb, kbb.OpenSocial))    { OpenSocial(); _prevMouse = ms; _prevKb = kb; return; }
+            if (KeyBinding.WasJustPressed(kb, _prevKb, kbb.OpenSkills))    { _skillsOpen = true; _skillsWindow.Reset(); _prevMouse = ms; _prevKb = kb; return; }
         }
 
         // OpenMap (rebindable) — full-screen world map
@@ -722,21 +803,17 @@ public partial class WorldScreen : Screen
             return;
         }
 
-        // Skill bar slots 1-9 (rebindable)
-        string[] skillKeys =
+        // Hotbar slots 1-12 (rebindable): a key uses its slot; the mouse uses, moves or clears one.
+        var hotbarKeys = kbb.HotbarKeys();
+        for (int k = 0; k < hotbarKeys.Length; k++)
         {
-            kbb.SkillSlot1, kbb.SkillSlot2, kbb.SkillSlot3,
-            kbb.SkillSlot4, kbb.SkillSlot5, kbb.SkillSlot6,
-            kbb.SkillSlot7, kbb.SkillSlot8, kbb.SkillSlot9,
-        };
-        for (int k = 0; k < Math.Min(_player.Skills.Count, skillKeys.Length); k++)
-        {
-            if (KeyBinding.WasJustPressed(kb, _prevKb, skillKeys[k]))
+            if (KeyBinding.WasJustPressed(kb, _prevKb, hotbarKeys[k]))
             {
-                TryActivateSkill(_player.Skills[k]);
+                UseHotbarSlot(k);
                 break;
             }
         }
+        HandleHotbarMouse(ms);
 
         // SelectTarget (rebindable) — nearest alive monster that isn't the current target
         if (KeyBinding.WasJustPressed(kb, _prevKb, kbb.SelectTarget))
@@ -822,7 +899,6 @@ public partial class WorldScreen : Screen
         {
             _sw = vp.Width;
             _sh = vp.Height;
-            ComputeSkillBarBounds();
         }
 
         // ── Timers ────────────────────────────────────────────────────────────
@@ -897,8 +973,41 @@ public partial class WorldScreen : Screen
     public static float ZoomTarget(float current, int wheelDelta) =>
         MathHelper.Clamp(current - wheelDelta / 120f * ZoomStep, MinCamDist, MaxCamDist);
 
+    private void RunCharacterAction(CharacterAction a)
+    {
+        switch (a.Kind)
+        {
+            case CharacterActionKind.Close: _characterOpen = false; break;
+            case CharacterActionKind.Allocate:
+                _runner.Run(_actions.AllocateStatAsync(a.Stat!, a.Delta), r =>
+                {
+                    if (r.Success) AudioService.Play(Sfx.Equip, 0.3f, 0.3f);
+                });
+                break;
+        }
+    }
+
+    private void RunJobAction(JobAction a)
+    {
+        switch (a.Kind)
+        {
+            case JobActionKind.Close: _jobsOpen = false; break;
+            case JobActionKind.Choose:
+                _runner.Run(_actions.ChooseJobAsync(a.JobId), r =>
+                {
+                    if (r.Success)
+                        AddFloatText(a.JobId is { } id && JobManager.GetById(id) is { } job
+                            ? LF("mono.jobs.now_working", WorldDataService.Localize(job.Name)) : L("mono.jobs.stopped"), Theme.GoldSoft);
+                    else if (r.Reason == "job_cooldown")
+                        AddFloatText(L("mono.jobs.on_cooldown"), Theme.Error);
+                });
+                break;
+        }
+    }
+
     private bool IsOverUI(int x, int y) =>
-        _questLogOverlay.IsOpen || _skillBarBounds.Contains(x, y);
+        _questLogOverlay.IsOpen || ShortcutBar.HotbarBounds(_sw, _sh).Contains(x, y) || ShortcutBar.Bounds(_sw, _sh).Contains(x, y)
+        || _hotbarDragging;
 
     // ── Movement ──────────────────────────────────────────────────────────────
 

@@ -39,6 +39,10 @@ public interface IGameActions
 
     Task<GameActionResult>    ChangeClassAsync(string npcId, string classId);
     Task<GameActionResult>    SetActiveJobAsync(string npcId, string jobId);
+    /// <summary>Jobs window: work as <paramref name="jobId"/>, or stop working (null).</summary>
+    Task<GameActionResult>    ChooseJobAsync(string? jobId);
+    /// <summary>Character window: +1 or −1 point on "STR", "DEX", "END", "INT" or "SPR".</summary>
+    Task<GameActionResult>    AllocateStatAsync(string stat, int delta);
 
     /// <summary>Full HP/MP restore at a healer NPC. Refused mid-fight, as on the server (A06 F8:
     /// a free full restore during combat made dying practically impossible).</summary>

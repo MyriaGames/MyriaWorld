@@ -8,11 +8,12 @@ using Myria.Mono.Services;
 
 namespace Myria.Mono.UI;
 
-public enum InventoryActionKind { Equip, Unequip, Use }
+public enum InventoryActionKind { Equip, Unequip, Use, DropOutside }
 
 /// <summary>What the inventory window asks for: equip the bag item at <see cref="ItemIndex"/> (into
-/// <see cref="Slot"/> when it was dropped on one), take off <see cref="Slot"/>, or use a consumable.</summary>
-public readonly record struct InventoryAction(InventoryActionKind Kind, int ItemIndex = -1, string? Slot = null);
+/// <see cref="Slot"/> when it was dropped on one), take off <see cref="Slot"/>, use a consumable, or
+/// a bag item dragged out of the window and let go at <see cref="At"/> (on the hotbar, say).</summary>
+public readonly record struct InventoryAction(InventoryActionKind Kind, int ItemIndex = -1, string? Slot = null, Point At = default);
 
 /// <summary>
 /// The inventory window, modelled on Myria.Wpf's inventory page: an equipment panel laid out like a
@@ -43,7 +44,7 @@ public sealed class InventoryOverlay
     private readonly List<(Rectangle Rect, int Index)> _bagHits = new();
     private readonly List<(Rectangle Rect, string Slot)> _slotHits = new();
     private readonly List<(Rectangle Rect, InventoryAction Action)> _menuHits = new();
-    private Rectangle _bagPanel, _pagePrev, _pageNext;
+    private Rectangle _bagPanel, _eqPanel, _pagePrev, _pageNext;
 
     private enum Group { None, Rings, Tools }
     private Group _openGroup;
@@ -123,6 +124,8 @@ public sealed class InventoryOverlay
                 // On the group's own slot: the first free ring (or the tool's slot).
                 var group = _groupHits.FirstOrDefault(h => h.Rect.Contains(pos));
                 if (group.Rect != Rectangle.Empty) return TryEquipGroup(c, released.Index, group.Group);
+                if (!_bagPanel.Contains(pos) && !_eqPanel.Contains(pos))
+                    return new InventoryAction(InventoryActionKind.DropOutside, released.Index, At: pos);
             }
             else if (_bagPanel.Contains(pos))
                 return new InventoryAction(InventoryActionKind.Unequip, Slot: released.Slot);
@@ -191,6 +194,7 @@ public sealed class InventoryOverlay
         const int dollCols = 3, dollRows = 4;
         var eqPanel = new Rectangle(x0, y0, LeftW, Pad * 2 + HeaderH + dollRows * SlotStep);
         Panel(sb, eqPanel, L("mono.inventory.equipment.title"));
+        _eqPanel = eqPanel;
         int dx = eqPanel.X + (LeftW - (dollCols * SlotStep - 6)) / 2, dy = eqPanel.Y + Pad + HeaderH;
         Group hoveredGroup = Group.None;
         foreach (var (slot, group, col, row) in Doll)

@@ -4,16 +4,20 @@ using Microsoft.Xna.Framework.Input;
 using Myria.Lib.Core.Entities.Characters;
 using Myria.Lib.Core.Entities.NPCs;
 using Myria.Lib.Core.Services;
+using Myria.Lib.Core.Services.Manager;
 using Myria.Lib.Core.Systems.Enums;
 using Myria.Mono.Services;
 
 namespace Myria.Mono.UI;
 
 /// <summary>
-/// The quest journal (FG10/FG11): Active / Completed tabs, a detail pane with objectives and
-/// rewards, and Track / Abandon actions for active quests. Owns no game rules: a confirmed Abandon
-/// is raised through <see cref="Abandoned"/> and the screen runs it through the game actions (the
-/// realm online), which remove the quest from the character.
+/// The quest window (FG10/FG11, Wpf's quest list): Active / Available / Completed tabs, a detail
+/// pane with objectives and rewards. Active quests: Track (the one the HUD shows), Abandon, and
+/// Return for a repeatable quest finished before. Available quests (Lib's
+/// <see cref="QuestManager.GetAvailableForCharacter"/>): who to speak to, or Accept for a
+/// repeatable quest finished before (Wpf's rule, <c>CharacterActions.RepeatsFromTheQuestList</c>).
+/// Owns no game rules: Abandon, Accept and Return are raised as events and the screen runs them
+/// through the game actions (the realm online).
 /// </summary>
 public sealed class QuestLogOverlay
 {
@@ -23,12 +27,19 @@ public sealed class QuestLogOverlay
     public event Action<Quest>? Tracked;
     /// <summary>Raised when the player confirms abandoning an active quest (not yet removed).</summary>
     public event Action<Quest>? Abandoned;
+    /// <summary>Raised for Accept on the Available tab (a repeatable quest finished before).</summary>
+    public event Action<Quest>? Accepted;
+    /// <summary>Raised for Return on the Active tab (a finished repeatable quest).</summary>
+    public event Action<Quest>? Returned;
+
+    private const int TabActive = 0, TabAvailable = 1, TabCompleted = 2;
 
     private Character? _player;
-    private bool  _showCompleted;
+    private int   _tab;
+    private List<Quest> _available = new();
     private int   _scroll;
     private int   _selectedIdx = -1;
-    private Quest? _trackedQuest;
+    private string? _trackedId;   // by id: online the realm refills the quest list with new objects
     private Quest? _confirmAbandon;
 
     private const int PanelW  = 720;
@@ -43,15 +54,36 @@ public sealed class QuestLogOverlay
     private static string L(string key) => WorldDataService.Localize(key);
     private static string LF(string key, params object[] args) => WorldDataService.LocalizeFormat(key, args);
 
+    private bool _showCompleted => _tab == TabCompleted;
+
     private IReadOnlyList<Quest> CurrentList
         => _player == null ? Array.Empty<Quest>()
-         : _showCompleted ? _player.CompletedQuests : _player.ActiveQuests;
+         : _tab switch { TabCompleted => _player.CompletedQuests, TabAvailable => _available, _ => _player.ActiveQuests };
+
+    /// <summary>Quests this character could take now, minus those already active, main first.</summary>
+    public static List<Quest> AvailableFor(Character c) =>
+        QuestManager.GetAvailableForCharacter(c)
+            .Where(q => !q.IsDynamic && c.ActiveQuests.All(a => a.Id != q.Id))
+            .OrderBy(q => q.Category).ThenBy(q => q.RequiredLevel).ToList();
+
+    /// <summary>Wpf's quest list rule (same as <c>CharacterActions.RepeatsFromTheQuestList</c>).</summary>
+    public static bool RepeatsFromHere(Character c, Quest q) =>
+        q.IsRepeatable && c.RepeatableQuestRecords.TryGetValue(q.Id, out var rec) && rec.TimesCompleted >= 1;
+
+    /// <summary>The quests changed (one accepted, returned or abandoned): rebuild the lists.</summary>
+    public void Refresh()
+    {
+        if (_player == null) return;
+        _available = AvailableFor(_player);
+        _selectedIdx = Math.Min(_selectedIdx, CurrentList.Count - 1);
+    }
 
     public void Open(Character player, Quest? tracked)
     {
         _player        = player;
-        _trackedQuest  = tracked;
-        _showCompleted = false;
+        _trackedId    = tracked?.Id;
+        _tab           = TabActive;
+        _available     = AvailableFor(player);
         _scroll        = 0;
         _confirmAbandon = null;
         _selectedIdx   = player.ActiveQuests.Count > 0 ? 0 : -1;
@@ -63,7 +95,7 @@ public sealed class QuestLogOverlay
     /// <summary>Keeps the selection inside the list after a quest left it.</summary>
     public void QuestRemoved()
     {
-        if (_player != null) _selectedIdx = Math.Min(_selectedIdx, CurrentList.Count - 1);
+        Refresh();
     }
 
     /// <summary>Dismisses the abandon confirmation if one is showing. Returns true if it did, so
@@ -83,11 +115,16 @@ public sealed class QuestLogOverlay
         return ((vp.Width - PanelW) / 2, (vp.Height - PanelH) / 2);
     }
 
-    private static Rectangle TabRect(int px, int py, bool completed)
-        => new(px + PadX + (completed ? 130 : 0), py + 46, 124, 28);
+    private static Rectangle TabRect(int px, int py, int tab)
+        => new(px + PadX + tab * 130, py + 46, 124, 28);
 
     private static Rectangle TrackRect(int px, int py)
         => new(px + PanelW - PadX - 2 * 130 - 8, py + PanelH - FooterH - BtnH - 8, 130, BtnH);
+
+    private static Rectangle ReturnRect(int px, int py)
+        => new(px + ListW + 10, py + PanelH - FooterH - BtnH - 8, 130, BtnH);
+
+    private bool CanReturnHere(Quest q) => _player != null && q.Status == QuestStatus.Completed && RepeatsFromHere(_player, q);
 
     private static Rectangle AbandonRect(int px, int py)
         => new(px + PanelW - PadX - 130, py + PanelH - FooterH - BtnH - 8, 130, BtnH);
@@ -131,10 +168,11 @@ public sealed class QuestLogOverlay
 
         if (!clicked) return;
 
-        foreach (bool completed in new[] { false, true })
+        for (int tab = 0; tab < 3; tab++)
         {
-            if (!TabRect(px, py, completed).Contains(pos) || _showCompleted == completed) continue;
-            _showCompleted = completed;
+            if (!TabRect(px, py, tab).Contains(pos) || _tab == tab) continue;
+            _tab = tab;
+            if (tab == TabAvailable) _available = AvailableFor(_player);
             _scroll = 0;
             _selectedIdx = CurrentList.Count > 0 ? 0 : -1;
             return;
@@ -146,11 +184,17 @@ public sealed class QuestLogOverlay
             if (row.Contains(pos)) { _selectedIdx = i + _scroll; return; }
         }
 
-        if (!_showCompleted && _selectedIdx >= 0 && _selectedIdx < _player.ActiveQuests.Count)
+        if (_tab == TabActive && _selectedIdx >= 0 && _selectedIdx < _player.ActiveQuests.Count)
         {
             var q = _player.ActiveQuests[_selectedIdx];
-            if (TrackRect(px, py).Contains(pos)) { _trackedQuest = q; Tracked?.Invoke(q); }
+            if (CanReturnHere(q) && ReturnRect(px, py).Contains(pos)) Returned?.Invoke(q);
+            else if (TrackRect(px, py).Contains(pos)) { _trackedId = q.Id; Tracked?.Invoke(q); }
             else if (AbandonRect(px, py).Contains(pos)) _confirmAbandon = q;
+        }
+        else if (_tab == TabAvailable && _selectedIdx >= 0 && _selectedIdx < _available.Count)
+        {
+            var q = _available[_selectedIdx];
+            if (RepeatsFromHere(_player, q) && AbandonRect(px, py).Contains(pos)) Accepted?.Invoke(q);
         }
     }
 
@@ -168,17 +212,17 @@ public sealed class QuestLogOverlay
         Gfx.Border(sb, new Rectangle(px, py, PanelW, PanelH), Theme.Gold * 0.85f, 2);
 
         Gfx.Text(sb, Assets.FontMedium, L("mono.qlog.title"), new Vector2(px + PadX, py + 10), Theme.GoldSoft);
-        string countStr = LF("mono.qlog.counts", _player.ActiveQuests.Count, _player.CompletedQuests.Count);
+        string countStr = LF("mono.qlog.counts3", _player.ActiveQuests.Count, _available.Count, _player.CompletedQuests.Count);
         var cSz = Assets.FontSmall.MeasureString(countStr);
         Gfx.Text(sb, Assets.FontSmall, countStr, new Vector2(px + PanelW - cSz.X - PadX, py + 16), Theme.ForegroundDim);
 
-        foreach (bool completed in new[] { false, true })
+        for (int tab = 0; tab < 3; tab++)
         {
-            var r   = TabRect(px, py, completed);
-            bool on = _showCompleted == completed;
+            var r   = TabRect(px, py, tab);
+            bool on = _tab == tab;
             Gfx.Rect(sb, r, on ? Theme.BlueActive : (r.Contains(hover) ? Theme.NavHover : Theme.PanelDark));
             Gfx.Border(sb, r, Theme.Gold * (on ? 0.9f : 0.35f));
-            Gfx.TextCentered(sb, Assets.FontSmall, L(completed ? "mono.qlog.tab_completed" : "mono.qlog.tab_active"), r,
+            Gfx.TextCentered(sb, Assets.FontSmall, L(tab switch { TabCompleted => "mono.qlog.tab_completed", TabAvailable => "mono.qlog.tab_available", _ => "mono.qlog.tab_active" }), r,
                 on ? Theme.GoldSoft : Theme.ForegroundDim);
         }
         Gfx.Rect(sb, px + PadX, py + TitleH - 6, PanelW - PadX * 2, 1, Theme.Gold * 0.35f);
@@ -204,7 +248,7 @@ public sealed class QuestLogOverlay
         var list = CurrentList;
         if (list.Count == 0)
         {
-            Gfx.Text(sb, Assets.FontSmall, L(_showCompleted ? "mono.qlog.empty_completed" : "mono.qlog.empty_active"),
+            Gfx.Text(sb, Assets.FontSmall, L(_tab switch { TabCompleted => "mono.qlog.empty_completed", TabAvailable => "mono.qlog.empty_available", _ => "mono.qlog.empty_active" }),
                 new Vector2(px + 10, py + 12), Theme.ForegroundDim);
             return;
         }
@@ -223,12 +267,14 @@ public sealed class QuestLogOverlay
 
             string name = WorldDataService.Localize(quest.Name);
             if (name.Length > 24) name = name[..24] + "..";
-            bool ready = !_showCompleted && quest.Status == QuestStatus.Completed;
+            bool ready = _tab == TabActive && quest.Status == QuestStatus.Completed;
             Gfx.Text(sb, Assets.FontSmall, name, new Vector2(px + 10, ry + 4), ready ? new Color(120, 220, 80) : Theme.GoldSoft);
 
             string status = _showCompleted ? L("mono.qlog.status_done")
+                          : _tab == TabAvailable ? LF("mono.qlog.status_available", quest.RequiredLevel)
+                              + (quest.IsRepeatable ? "  " + L("mono.qlog.repeatable") : "")
                           : ready ? L("mono.qlog.status_ready")
-                          : quest == _trackedQuest ? L("mono.qlog.status_tracked")
+                          : quest.Id == _trackedId ? L("mono.qlog.status_tracked")
                           : L("mono.qlog.status_active");
             Gfx.Text(sb, Assets.FontSmall, status, new Vector2(px + 10, ry + 19), Theme.ForegroundDim);
         }
@@ -252,7 +298,7 @@ public sealed class QuestLogOverlay
 
         var q  = list[_selectedIdx];
         int cy = dy + 8;
-        bool ready = !_showCompleted && q.Status == QuestStatus.Completed;
+        bool ready = _tab == TabActive && q.Status == QuestStatus.Completed;
 
         Gfx.Text(sb, Assets.FontMedium, WorldDataService.Localize(q.Name), new Vector2(dx, cy),
             ready ? new Color(120, 220, 80) : Theme.GoldSoft);
@@ -264,6 +310,15 @@ public sealed class QuestLogOverlay
             cy += 18;
         }
         cy += 6;
+
+        if (_tab == TabAvailable)
+        {
+            string giver = NpcName(q.GiverNpcId);
+            string line = RepeatsFromHere(_player!, q) ? L("mono.qlog.accept_here")
+                        : giver.Length > 0 ? LF("mono.qlog.speak_to", giver) : L("mono.qlog.speak_to_anyone");
+            Gfx.Text(sb, Assets.FontSmall, Assets.SafeString(line), new Vector2(dx + 4, cy), new Color(120, 200, 230));
+            cy += 22;
+        }
 
         if (!_showCompleted)
         {
@@ -318,9 +373,24 @@ public sealed class QuestLogOverlay
 
         if (_showCompleted) return;
 
+        if (_tab == TabAvailable)
+        {
+            if (RepeatsFromHere(_player!, q))
+            {
+                var acceptR = AbandonRect(panelX, panelY);
+                DrawButton(sb, acceptR, L("mono.qlog.accept"), acceptR.Contains(hover), enabled: true);
+            }
+            return;
+        }
+
+        if (CanReturnHere(q))
+        {
+            var returnR = ReturnRect(panelX, panelY);
+            DrawButton(sb, returnR, L("mono.qlog.return"), returnR.Contains(hover), enabled: true);
+        }
         var trackR   = TrackRect(panelX, panelY);
         var abandonR = AbandonRect(panelX, panelY);
-        bool tracked = q == _trackedQuest;
+        bool tracked = q.Id == _trackedId;
         DrawButton(sb, trackR, L(tracked ? "mono.qlog.tracking" : "mono.qlog.track"), trackR.Contains(hover) && !tracked, enabled: !tracked);
         DrawButton(sb, abandonR, L("mono.qlog.abandon"), abandonR.Contains(hover), enabled: true, danger: true);
     }
@@ -348,6 +418,9 @@ public sealed class QuestLogOverlay
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
+
+    private static string NpcName(string? npcId) =>
+        !string.IsNullOrEmpty(npcId) && NpcService.TryGet(npcId, out var npc) && npc != null ? WorldDataService.Localize(npc.NameKey) : "";
 
     private static string GetMonsterName(int monsterId)
     {

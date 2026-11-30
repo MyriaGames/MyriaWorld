@@ -59,6 +59,9 @@ public static class ItemTooltip
                 lines.Add(new(LF("mono.inventory.tooltip.required_level", eq.RequiredLevel),
                               character is null ? Muted : eq.MeetsLevel(character) ? Compatible : Incompatible));
         }
+        else if (item is ConsumableItem { RequiredLevel: > 1 } usable)
+            lines.Add(new(LF("mono.inventory.tooltip.required_level", usable.RequiredLevel),
+                          character is null ? Muted : usable.MeetsLevel(character) ? Compatible : Incompatible));
         lines.Add(new("", Theme.Gold, Divider: true));
 
         if (item is EquipmentItem equip) AddStats(lines, equip, character);
@@ -67,7 +70,8 @@ public static class ItemTooltip
             int before = lines.Count;
             if (consumable.HealPercent > 0) lines.Add(new($"{L("mono.inventory.stat.heal")}: {consumable.HealPercent:0.#}%", Theme.Foreground));
             else if (consumable.HealAmount > 0) lines.Add(new($"{L("mono.inventory.stat.heal")}: {consumable.HealAmount}", Theme.Foreground));
-            if (consumable.ManaRestore > 0) lines.Add(new($"{L("mono.inventory.stat.mana")}: {consumable.ManaRestore}", Theme.Foreground));
+            if (consumable.ManaPercent > 0) lines.Add(new($"{L("mono.inventory.stat.mana")}: {consumable.ManaPercent:0.#}%", Theme.Foreground));
+            else if (consumable.ManaRestore > 0) lines.Add(new($"{L("mono.inventory.stat.mana")}: {consumable.ManaRestore}", Theme.Foreground));
             if (lines.Count == before) lines.Add(new(L("mono.inventory.tooltip.no_effects"), Theme.Foreground));
         }
         if (item is EquipmentItem) AddSetLines(lines, item, character);
@@ -147,7 +151,7 @@ public static class ItemTooltip
         }
     }
 
-    private static IEnumerable<string> Wrap(string text, SpriteFont font, float width)
+    internal static IEnumerable<string> Wrap(string text, SpriteFont font, float width)
     {
         if (font.MeasureString(text).X <= width) { yield return text; yield break; }
         var line = "";

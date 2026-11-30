@@ -283,9 +283,15 @@ public partial class WorldScreen
             if (_remote.Trade is { } openTrade)
                 _tradeWindow.Draw(sb, _sw, _sh, openTrade, _player.Inventory.Items, Mouse.GetState().Position);
             else if (_guildOpen && _remote.Guild is { } guildInfo)
+            {
                 _guildWindow.Draw(sb, _sw, _sh, guildInfo, _player.Name, Mouse.GetState().Position);
+                DrawSocialTabs(sb, Myria.Mono.UI.GuildOverlay.Bounds(_sw, _sh));
+            }
             else if (_friendsOpen && _remote.Friends is { } friendsInfo)
+            {
                 _friendsWindow.Draw(sb, _sw, _sh, friendsInfo, Mouse.GetState().Position);
+                DrawSocialTabs(sb, Myria.Mono.UI.FriendsOverlay.Bounds(_sw, _sh));
+            }
             else if (_remote.ShopView is { } browsed)
                 _shopWindow.DrawBrowse(sb, _sw, _sh, browsed, _player.Money.Balance.BronzeTotal, Mouse.GetState().Position);
             else if (_ownShopOpen && _remote.MyShop is { } myShop)
@@ -297,6 +303,14 @@ public partial class WorldScreen
         if (_npcDialog != null) DrawNpcDialog(sb);
         _dialogueOverlay.Draw(sb, _sw, _sh);
         _questLogOverlay.Draw(sb, Myria.Mono.Services.SettingsService.Current.Keybindings.OpenQuestLog);
+        if (_characterOpen) _characterWindow.Draw(sb, _sw, _sh, _player, Myria.Mono.Services.SettingsService.Current.Keybindings.OpenCharacter, Mouse.GetState().Position);
+        if (_jobsOpen)      _jobsWindow.Draw(sb, _sw, _sh, _player, Myria.Mono.Services.SettingsService.Current.Keybindings.OpenJobs, Mouse.GetState().Position);
+        if (_skillsOpen)
+        {
+            var hotbarKeys = Myria.Mono.Services.SettingsService.Current.Keybindings.HotbarKeys();
+            _skillsWindow.Draw(sb, _sw, _sh, _player, _hotbar, Myria.Mono.Services.SettingsService.Current.Keybindings.OpenSkills,
+                i => hotbarKeys[i], Mouse.GetState().Position);
+        }
         _worldMap.Draw(sb, _sw, _sh, Myria.Mono.Services.SettingsService.Current.Keybindings.OpenMap,
             _pos, _currentFace, _visitedFaces, _worldNpcs);
         _fastTravel.Draw(sb, _sw, _sh);
@@ -305,7 +319,8 @@ public partial class WorldScreen
         // position with no awareness of open panels — drawing them after inventory/pause/NPC
         // dialog would put "NpcName" / "[F] Talk" / "[G] Gather" text on top of those panels.
         // Same gating other nearby-interaction logic already uses elsewhere in this file.
-        if (!_showInventory && !_showPause && _npcDialog == null && !_isDead && !_questLogOverlay.IsOpen && !_worldMap.IsOpen && !_fastTravel.IsOpen)
+        if (!_showInventory && !_showPause && _npcDialog == null && !_isDead && !_questLogOverlay.IsOpen && !_worldMap.IsOpen && !_fastTravel.IsOpen
+            && !_characterOpen && !_jobsOpen && !_skillsOpen)
         {
             DrawNpcLabels(sb);
             DrawNodeLabels(sb);

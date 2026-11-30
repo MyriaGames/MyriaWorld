@@ -92,6 +92,11 @@ public partial class WorldScreen
         Gfx.Text(sb, Assets.FontSmall, L("mono.world.esc_close"), new Vector2(px + 10, py + H - 14), Theme.ForegroundDim * 0.6f);
     }
 
+    /// <summary>What the open NPC sells that this character's shop window lists: the NPC's own
+    /// stock, a general trader's fill-ins for vendors the settlement lacks, for this class (like Wpf).</summary>
+    private List<Item> ShopItems() => _npcDialog is null ? []
+        : Myria.Mono.Lib.Trading.NpcStock.Shown(Myria.Mono.Lib.Trading.NpcStock.For(_npcDialog.Data, _currentRoom?.Id), _player);
+
     private void DrawShopPanel(SpriteBatch sb)
     {
         if (_npcDialog == null) return;
@@ -103,7 +108,7 @@ public partial class WorldScreen
             LF("mono.world.title_equipment", _npcDialog.DisplayName),
             _player.Money.Balance.ToString());
 
-        var items = _npcDialog.Data.ItemRefs;
+        var items = ShopItems();
         DrawSubPanelList(sb, px, py, items, _shopScroll, _shopItemIdx,
             item =>
             {

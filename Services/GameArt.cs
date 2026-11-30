@@ -18,6 +18,9 @@ public static class GameArt
     public static Texture2D? SkillIcon(string? skillId) =>
         string.IsNullOrWhiteSpace(skillId) ? null : Load(Path.Combine("skills", skillId + ".png"));
 
+    /// <summary>Any picture under Data/art by its path there (e.g. "items/bag.png"), or null.</summary>
+    public static Texture2D? Art(string relative) => Load(relative.Replace('/', Path.DirectorySeparatorChar));
+
     public static Texture2D? MonsterPortrait(int monsterId) => Load(Path.Combine("portraits", monsterId + ".jpg"));
 
     public static Texture2D? ItemIcon(Item? item) =>
@@ -27,7 +30,7 @@ public static class GameArt
     public static string? PaintedItemIconName(Item? item) => item switch
     {
         EquipmentItem e => GearIcon(e),
-        ConsumableItem c when c.ManaRestore > 0 && c.HealAmount <= 0 && c.HealPercent <= 0 => "potionblue",
+        ConsumableItem c when (c.ManaRestore > 0 || c.ManaPercent > 0) && c.HealAmount <= 0 && c.HealPercent <= 0 => "potionblue",
         ConsumableItem c when c.HealAmount > 0 || c.HealPercent > 0 => "potionred",
         InventoryExpansion => "bag",
         _ => null,

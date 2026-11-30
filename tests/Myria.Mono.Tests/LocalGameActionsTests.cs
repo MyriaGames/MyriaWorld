@@ -29,7 +29,8 @@ public class LocalGameActionsTests
 
     private bool _inCombat;
 
-    private LocalGameActions Actions => new(_player, () => _room, _ => _npcHere, () => _inCombat);
+    private DateTime _now = new(2026, 11, 30, 12, 0, 0, DateTimeKind.Utc);
+    private LocalGameActions Actions => new(_player, () => _room, _ => _npcHere, () => _inCombat, () => _now);
 
     [Fact]
     public async Task Gear_CantBeChanged_InAFight_OrWhileDead()
@@ -61,19 +62,30 @@ public class LocalGameActionsTests
     }
 
     [Fact]
-    public async Task UseItem_DrinksOnePotion_ButNotInAFight()
+    public async Task UseItem_DrinksOnePotion_InAFightOneEveryOtherTurn_NotWhileDead()
     {
         var potions = ItemFactory.CreateItem("t1_healing_potion")!;
-        potions.StackSize = 3;
+        potions.StackSize = 5;
         _player.Inventory.AddItem(potions, _player);
         _player.CurrentHealth = 1;
+        int Left() => _player.Inventory.Items.Where(i => i.Id == "t1_healing_potion").Sum(i => i.StackSize);
 
-        _inCombat = true;
-        Assert.Equal("in_combat", (await Actions.UseItemAsync(new ItemRef("t1_healing_potion"))).Reason);
-        _inCombat = false;
         Assert.True((await Actions.UseItemAsync(new ItemRef("t1_healing_potion"))).Success);
         Assert.True(_player.CurrentHealth > 1);
-        Assert.Equal(2, _player.Inventory.Items.Where(i => i.Id == "t1_healing_potion").Sum(i => i.StackSize));
+        Assert.True((await Actions.UseItemAsync(new ItemRef("t1_healing_potion"))).Success);   // no wait outside a fight
+        Assert.Equal(3, Left());
+
+        // In a fight (Wpf's rule): one, then wait two turns' worth of seconds for the next.
+        _inCombat = true;
+        Assert.True((await Actions.UseItemAsync(new ItemRef("t1_healing_potion"))).Success);
+        Assert.Equal("item_cooldown", (await Actions.UseItemAsync(new ItemRef("t1_healing_potion"))).Reason);
+        _now = _now.AddSeconds(CharacterActions.ItemCooldownSeconds);
+        Assert.True((await Actions.UseItemAsync(new ItemRef("t1_healing_potion"))).Success);
+        Assert.Equal(1, Left());
+
+        _player.CurrentHealth = 0;
+        Assert.Equal("dead", (await Actions.UseItemAsync(new ItemRef("t1_healing_potion"))).Reason);
+        _player.CurrentHealth = _player.MaxHealth;
         Assert.Equal("not_usable", (await Actions.UseItemAsync(new ItemRef(Sword))).Reason);
     }
 

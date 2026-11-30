@@ -215,6 +215,35 @@ public class WorldSimTests
         Assert.Equal(rogue.MaxHealth, rogue.CurrentHealth);
     }
 
+    /// <summary>The v0.3 late skills (levels 25/35/45, Lib b53bce4) come to a level-45 character of
+    /// their class, and each casts in the real-time sim without failing.</summary>
+    [Fact]
+    public void EveryLateSkill_IsLearnedAtItsLevel_AndCasts()
+    {
+        var late = Myria.Lib.Core.Services.Builder.SkillFactory.All.Where(s => s.MinLevel >= 25).ToList();
+        Assert.Equal(33, late.Count);
+        foreach (var group in late.GroupBy(s => s.Class))
+        {
+            var c = new Character("Late" + group.Key, new Stats { Strength = 30, Intelligence = 30, Endurance = 10 }) { Class = group.Key, Level = 45 };
+            Myria.Lib.Core.Services.Builder.SkillFactory.UpdateSkills(c);
+            foreach (var skill in group)
+            {
+                var learned = c.Skills.SingleOrDefault(s => s.Id == skill.Id);
+                Assert.True(learned != null, $"{group.Key} lacks {skill.Id} at 45");
+                var sim = NewSim();
+                c.CurrentHealth = c.MaxHealth / 2; c.CurrentMana = c.MaxMana;
+                sim.AddPlayer(1, c, new Vector2(10, 10));
+                var m = sim.MonstersOnFace(0)[0];
+                m.Data.CurrentHealth = 100_000;
+                PlaceNextTo(sim, 1, m);
+                sim.SetTarget(1, m);
+                var use = sim.UseSkill(1, learned!);
+                Assert.True(use is SkillUse.Cast or SkillUse.Queued, $"{skill.Id}: {use}");
+                TickFor(sim, 3f);
+            }
+        }
+    }
+
     [Fact]
     public void StunSkill_PutsLibsStunOnTheMonster_ItStopsAttacking_ThenItWearsOff()
     {

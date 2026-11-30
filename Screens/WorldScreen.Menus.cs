@@ -173,11 +173,11 @@ public partial class WorldScreen
                 });
                 break;
             case Myria.Mono.UI.InventoryActionKind.Use when a.ItemIndex >= 0 && a.ItemIndex < items.Count:
-                var used = items[a.ItemIndex];
-                _runner.Run(_actions.UseItemAsync(new ItemRef(used.Id, a.ItemIndex)), r =>
-                {
-                    if (!r.Success) _inventoryWindow.Notify(GearRefusal(r.Reason, 0));
-                });
+                UseItemAt(a.ItemIndex, _inventoryWindow.Notify);
+                break;
+            case Myria.Mono.UI.InventoryActionKind.DropOutside when a.ItemIndex >= 0 && a.ItemIndex < items.Count:
+                int barSlot = ShortcutBar.HotbarSlotAt(a.At, _sw, _sh);
+                if (barSlot >= 0) { _hotbar.Set(barSlot, HotbarEntry.Item(items[a.ItemIndex].Id)); SaveHotbar(); AudioService.Play(Sfx.Equip, 0.3f, 0.3f); }
                 break;
         }
     }
@@ -244,17 +244,6 @@ public partial class WorldScreen
     }
 
     // ── Layout helpers ────────────────────────────────────────────────────────
-
-    private void ComputeSkillBarBounds()
-    {
-        const int slotSz = 62, gap = 4;
-        int count = Math.Min(_player.Skills.Count, 9);
-        if (count == 0) { _skillBarBounds = Rectangle.Empty; return; }
-        int barW = count * (slotSz + gap) - gap;
-        int barX = (_sw - barW) / 2;
-        int barY = _sh - slotSz - 38;
-        _skillBarBounds = new Rectangle(barX - 8, barY - 4, barW + 16, slotSz + 8);
-    }
 
     // ── Geometry ──────────────────────────────────────────────────────────────
 

@@ -11,10 +11,10 @@ namespace Myria.Mono.Actions;
 /// <param name="isNpcHere">Offline, Mono's interaction range around the NPC, which WorldScreen knows.</param>
 /// <param name="isInCombat">Whether a monster is after the player. Defaults to never.</param>
 public sealed class LocalGameActions(Character player, Func<int?> currentRoomId, Func<string, bool> isNpcHere,
-                                     Func<bool>? isInCombat = null)
+                                     Func<bool>? isInCombat = null, Func<DateTime>? clock = null)
     : IGameActions
 {
-    private readonly CharacterActions _rules = new(player, currentRoomId, isNpcHere, isInCombat);
+    private readonly CharacterActions _rules = new(player, currentRoomId, isNpcHere, isInCombat, clock);
 
     /// <summary>Same cap as GameHub.MaxCraftBatch (A06 F3: unbounded batches overflowed).</summary>
     public const int MaxCraftBatch = CharacterActions.MaxCraftBatch;
@@ -32,6 +32,8 @@ public sealed class LocalGameActions(Character player, Func<int?> currentRoomId,
     public Task<GameActionResult>    UnequipAsync(string slot) => Done(_rules.Unequip(slot));
     public Task<GameActionResult>    ChangeClassAsync(string npcId, string classId) => Done(_rules.ChangeClass(npcId, classId));
     public Task<GameActionResult>    SetActiveJobAsync(string npcId, string jobId) => Done(_rules.SetActiveJob(npcId, jobId));
+    public Task<GameActionResult>    ChooseJobAsync(string? jobId) => Done(_rules.ChooseJob(jobId));
+    public Task<GameActionResult>    AllocateStatAsync(string stat, int delta) => Done(_rules.AllocateStat(stat, delta));
     public Task<HealActionResult>    HealAsync(string npcId) => Done(_rules.Heal(npcId));
 
     private static Task<T> Done<T>(T result) => Task.FromResult(result);

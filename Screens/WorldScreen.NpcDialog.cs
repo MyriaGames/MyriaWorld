@@ -269,7 +269,7 @@ public partial class WorldScreen
     private void ScrollSubPanel(int delta)
     {
         if (_activeService == "shop")
-            _shopScroll  = Math.Clamp(_shopScroll  + delta, 0, Math.Max(0, (_npcDialog?.Data.ItemRefs.Count  ?? 0) - 12));
+            _shopScroll  = Math.Clamp(_shopScroll  + delta, 0, Math.Max(0, ShopItems().Count - 12));
         else if (_activeService == "sell")
             _sellScroll  = Math.Clamp(_sellScroll  + delta, 0, Math.Max(0, _player.Inventory.Items.Count - 12));
         else if (_activeService == "class")
@@ -479,7 +479,7 @@ public partial class WorldScreen
 
         if (new Rectangle(px + W / 2 - 60, py + H - 46, 120, 36).Contains(pos)) { _activeService = ""; return; }
 
-        var items = _npcDialog!.Data.ItemRefs;
+        var items = ShopItems();
         for (int i = 0; i < visRows; i++)
         {
             int idx = _shopScroll + i;

@@ -54,6 +54,12 @@ public sealed class RemoteGameActions(RemoteWorldHost host) : IGameActions
     public Task<GameActionResult> SetActiveJobAsync(string npcId, string jobId)
         => host.ActAsync(WorldHubNames.SetActiveJob, GameActionResult.Fail(Unreachable), npcId, jobId);
 
+    public Task<GameActionResult> ChooseJobAsync(string? jobId)
+        => host.ActAsync(WorldHubNames.ChooseJob, GameActionResult.Fail(Unreachable), jobId);
+
+    public Task<GameActionResult> AllocateStatAsync(string stat, int delta)
+        => host.ActAsync(WorldHubNames.AllocateStat, GameActionResult.Fail(Unreachable), stat, delta);
+
     public Task<HealActionResult> HealAsync(string npcId)
         => host.ActAsync(WorldHubNames.Heal, new HealActionResult(false, Unreachable, 0, 0, 0, 0), npcId);
 }

@@ -83,6 +83,10 @@ public class KeybindingsScreen : Screen
             new(L("mono.keybindings.action.select_target"),     () => kb.SelectTarget,     v => kb.SelectTarget = v,     "Tab"),
             new(L("mono.keybindings.action.quest_log"),         () => kb.OpenQuestLog,     v => kb.OpenQuestLog = v,     "J"),
             new(L("mono.keybindings.action.map"),               () => kb.OpenMap,          v => kb.OpenMap = v,          "M"),
+            new(L("mono.keybindings.action.character"),         () => kb.OpenCharacter,    v => kb.OpenCharacter = v,    "C"),
+            new(L("mono.keybindings.action.jobs"),              () => kb.OpenJobs,         v => kb.OpenJobs = v,         "K"),
+            new(L("mono.keybindings.action.social"),            () => kb.OpenSocial,       v => kb.OpenSocial = v,       "O"),
+            new(L("mono.keybindings.action.skills"),            () => kb.OpenSkills,       v => kb.OpenSkills = v,       "P"),
             new(Slot(1), () => kb.SkillSlot1, v => kb.SkillSlot1 = v, "D1"),
             new(Slot(2), () => kb.SkillSlot2, v => kb.SkillSlot2 = v, "D2"),
             new(Slot(3), () => kb.SkillSlot3, v => kb.SkillSlot3 = v, "D3"),
@@ -92,6 +96,9 @@ public class KeybindingsScreen : Screen
             new(Slot(7), () => kb.SkillSlot7, v => kb.SkillSlot7 = v, "D7"),
             new(Slot(8), () => kb.SkillSlot8, v => kb.SkillSlot8 = v, "D8"),
             new(Slot(9), () => kb.SkillSlot9, v => kb.SkillSlot9 = v, "D9"),
+            new(Slot(10), () => kb.SkillSlot10, v => kb.SkillSlot10 = v, "D0"),
+            new(Slot(11), () => kb.SkillSlot11, v => kb.SkillSlot11 = v, "OemMinus"),
+            new(Slot(12), () => kb.SkillSlot12, v => kb.SkillSlot12 = v, "OemPlus"),
         };
     }
 
@@ -194,7 +201,7 @@ public class KeybindingsScreen : Screen
             Gfx.Rect(sb, keyR, listening ? Theme.BlueActive : Theme.PanelDark);
             Gfx.Border(sb, keyR, Theme.Gold * 0.7f);
             Gfx.TextCentered(sb, Assets.FontNormal,
-                listening ? WorldDataService.Localize("mono.keybindings.listening") : row.Get(), keyR,
+                listening ? WorldDataService.Localize("mono.keybindings.listening") : Myria.Mono.UI.ShortcutBar.KeyName(row.Get()), keyR,
                 listening ? Theme.GoldSoft : Theme.Foreground);
 
             var resetR = ResetRowRect(i);

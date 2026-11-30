@@ -28,7 +28,7 @@ public partial class WorldScreen
     // ── Chat and parties (P4, online only) ────────────────────────────────────
 
     private bool AnyPanelOpen => _npcDialog != null || _showInventory || _showPause || _dialogueOverlay.IsOpen
-                              || _worldMap.IsOpen || _fastTravel.IsOpen || _questLogOverlay.IsOpen
+                              || _worldMap.IsOpen || _fastTravel.IsOpen || _questLogOverlay.IsOpen || _characterOpen || _jobsOpen || _skillsOpen
                               || _remote?.Trade != null || _remote?.ShopView != null || (_guildOpen && _remote?.Guild != null) || (_friendsOpen && _remote?.Friends != null) || (_ownShopOpen && _remote?.MyShop != null);
 
     /// <summary>Enter opens the chat box and sends; Escape closes it. True while the game must not
@@ -293,6 +293,58 @@ public partial class WorldScreen
             case Myria.Mono.UI.FriendActionKind.Unblock: remote.UnblockCharacter(a.Name!); break;
             case Myria.Mono.UI.FriendActionKind.Close:   _friendsOpen = false; break;
         }
+    }
+
+    // ── Social window (online only): friends and guild, one window with a tab each ──
+
+    /// <summary>The social key: the friends or guild window, whichever was shown last; offline, a note.</summary>
+    private void OpenSocial()
+    {
+        if (_remote is null) { AddFloatText(L("mono.social.online_only"), Theme.ForegroundDim); return; }
+        if (_socialShowsGuild) { _guildOpen = true; _guildWindow.Reset(); }
+        else { _friendsOpen = true; _friendsWindow.Reset(); }
+    }
+
+    private bool _socialShowsGuild;
+
+    private static Rectangle SocialTab(Rectangle window, int i) => new(window.X + i * 132, window.Y - 30, 128, 28);
+
+    private void DrawSocialTabs(SpriteBatch sb, Rectangle window)
+    {
+        var mouse = Mouse.GetState().Position;
+        string[] labels = [L("mono.social.friends"), L("mono.social.guild")];
+        for (int i = 0; i < 2; i++)
+        {
+            var t = SocialTab(window, i);
+            bool on = (i == 1) == _guildOpen;
+            Gfx.Rect(sb, t, on ? Theme.BlueActive : t.Contains(mouse) ? Theme.NavHover : Theme.PanelDark);
+            Gfx.Border(sb, t, Theme.Gold * (on ? 0.9f : 0.45f));
+            Gfx.TextCentered(sb, Assets.FontSmall, labels[i], t, on ? Theme.GoldSoft : Theme.ForegroundDim);
+        }
+    }
+
+    /// <summary>A click on the social tabs above the open friends or guild window switches between
+    /// them (true: handled). The key toggles the window shut, like the other windows.</summary>
+    private bool HandleSocialTabs(MouseState ms, KeyboardState kb)
+    {
+        if (KeyBinding.WasJustPressed(kb, _prevKb, Myria.Mono.Services.SettingsService.Current.Keybindings.OpenSocial))
+        {
+            _friendsOpen = _guildOpen = false;
+            return true;
+        }
+        bool clicked = ms.LeftButton == ButtonState.Released && _prevMouse.LeftButton == ButtonState.Pressed;
+        if (!clicked) return false;
+        var window = _guildOpen ? Myria.Mono.UI.GuildOverlay.Bounds(_sw, _sh) : Myria.Mono.UI.FriendsOverlay.Bounds(_sw, _sh);
+        for (int i = 0; i < 2; i++)
+        {
+            if (!SocialTab(window, i).Contains(ms.Position)) continue;
+            _socialShowsGuild = i == 1;
+            _guildOpen   = _socialShowsGuild;
+            _friendsOpen = !_socialShowsGuild;
+            if (_guildOpen) _guildWindow.Reset(); else _friendsWindow.Reset();
+            return true;
+        }
+        return false;
     }
 
     // ── Guilds (MP7, online only) ─────────────────────────────────────────────

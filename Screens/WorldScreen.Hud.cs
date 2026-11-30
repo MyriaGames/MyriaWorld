@@ -22,7 +22,7 @@ using Sfx = Myria.Mono.Services.AudioService.Sfx;
 
 namespace Myria.Mono.Screens;
 
-/// <summary>The HUD: character bars, target frame, minimap and clock, quest tracker, skill bar, combat text. (Part of <see cref="WorldScreen"/>, split by area.)</summary>
+/// <summary>The HUD: character bars, target frame, minimap and clock, quest tracker, combat text (the hotbar: WorldScreen.Hotbar). (Part of <see cref="WorldScreen"/>, split by area.)</summary>
 public partial class WorldScreen
 {
     // ── HUD ───────────────────────────────────────────────────────────────────
@@ -233,16 +233,9 @@ public partial class WorldScreen
             }
         }
 
-        // ── Skill bar (bottom centre) ─────────────────────────────────────────
-        DrawSkillBar(sb);
-
-        // ── Control hint (very bottom) ────────────────────────────────────────
-        string hint = L("mono.world.controls_hint");
-        var hSz = Assets.FontSmall.MeasureString(hint);
-        Gfx.Rect(sb, (int)((_sw - hSz.X) / 2f) - 8, _sh - 28, (int)hSz.X + 16, 22,
-            new Color(0, 0, 0, 120));
-        Gfx.Text(sb, Assets.FontSmall, hint,
-            new Vector2((_sw - hSz.X) / 2f, _sh - 24), Theme.ForegroundDim);
+        // ── Hotbar (bottom centre) and the window icons (bottom right) ────────
+        DrawHotbar(sb);
+        DrawShortcuts(sb);
     }
 
     /// <summary>Who a monster is after, by name: the realm says it online; offline it can only be
@@ -256,12 +249,8 @@ public partial class WorldScreen
 
     private void DrawQuestTracker(SpriteBatch sb, int py)
     {
-        // Pick the first in-progress or just-completed quest if tracked one is gone
-        if (_trackedQuest == null || !_player.ActiveQuests.Contains(_trackedQuest))
-            _trackedQuest = _player.ActiveQuests.FirstOrDefault();
-        if (_trackedQuest == null) return;
-
-        var q = _trackedQuest;
+        // The chosen quest, or the first active one if none was chosen or it is gone.
+        if (_trackedQuest is not { } q) return;
         const int panelW = 230;
         int px = _sw - panelW - 14;
 
@@ -308,91 +297,6 @@ public partial class WorldScreen
     {
         var m = Myria.Lib.Core.Services.MonsterService.GetMonsterById(monsterId);
         return m != null ? WorldDataService.Localize(m.Name) : $"#{monsterId}";
-    }
-
-    private void DrawSkillBar(SpriteBatch sb)
-    {
-        const int slotSz = 62, gap = 4;
-        int count = Math.Min(_player.Skills.Count, 9);
-        if (count == 0) return;
-
-        int barX = (_sw - (count * (slotSz + gap) - gap)) / 2;
-        int barY = _sh - slotSz - 38;
-        (Skill Skill, Rectangle Slot, bool HasTarget, bool HasMana)? hovered = null;
-
-        for (int i = 0; i < count; i++)
-        {
-            var  skill    = _player.Skills[i];
-            int  sx       = barX + i * (slotSz + gap);
-            bool hasMana  = _player.CurrentMana >= skill.ManaCost;
-            bool hasTarget = skill.Target != SkillTarget.SingleEnemy || (_target is { IsAlive: true });
-            bool onCd     = _cooldowns.ContainsKey(skill.Id);
-            bool usable   = hasMana && hasTarget && !onCd;
-
-            var slot = new Rectangle(sx, barY, slotSz, slotSz);
-
-            // Slot background, then the painted skill icon (shared with Wpf) or the name
-            Color bg = usable ? Theme.PanelDark : new Color(18, 14, 22, 210);
-            Gfx.Rect(sb, sx, barY, slotSz, slotSz, bg);
-            var icon = GameArt.SkillIcon(skill.Id);
-            if (icon != null)
-                sb.Draw(icon, new Rectangle(sx + 2, barY + 2, slotSz - 4, slotSz - 4), onCd ? Color.Gray * 0.6f : Color.White);
-            else
-            {
-                string name = skill.Name.Length > 9 ? skill.Name[..9] : skill.Name;
-                var    nSz  = Assets.FontSmall.MeasureString(name);
-                Gfx.Text(sb, Assets.FontSmall, name,
-                    new Vector2(sx + (slotSz - nSz.X) / 2f, barY + 22),
-                    usable ? Theme.Foreground : Theme.ForegroundDim);
-            }
-            // Why it can't be used, as a tint: red = no target, blue = not enough mana
-            if (!hasTarget)      Gfx.Rect(sb, sx, barY, slotSz, slotSz, new Color(120, 20, 10, 45));
-            else if (!hasMana)   Gfx.Rect(sb, sx, barY, slotSz, slotSz, new Color(10, 20, 120, 110));
-            Gfx.Border(sb, slot, !hasTarget ? new Color(200, 80, 50) : usable ? Theme.Gold * 0.75f : Theme.Gold * 0.25f);
-
-            // Hotkey number (top-left) and mana cost (bottom-left), on small dark backs
-            string key = $"{i + 1}";
-            var kSz = Assets.FontSmall.MeasureString(key);
-            Gfx.Rect(sb, sx + 2, barY + 2, (int)kSz.X + 6, (int)kSz.Y, new Color(0, 0, 0, 150));
-            Gfx.Text(sb, Assets.FontSmall, key, new Vector2(sx + 5, barY + 2), Theme.Foreground);
-            string mp = $"{skill.ManaCost}";
-            var mSz = Assets.FontSmall.MeasureString(mp);
-            Gfx.Rect(sb, sx + 2, barY + slotSz - (int)mSz.Y - 2, (int)mSz.X + 6, (int)mSz.Y, new Color(0, 0, 0, 150));
-            Gfx.Text(sb, Assets.FontSmall, mp, new Vector2(sx + 5, barY + slotSz - mSz.Y - 2),
-                     hasMana ? new Color(120, 170, 255) : new Color(230, 100, 90));
-
-            if (slot.Contains(Mouse.GetState().Position)) hovered = (skill, slot, hasTarget, hasMana);
-
-            // Cooldown overlay
-            if (onCd && _cooldowns.TryGetValue(skill.Id, out float cd))
-            {
-                float frac = Math.Clamp(cd / GlobalCooldown, 0f, 1f);
-                int   coverH = (int)(slotSz * frac);
-                Gfx.Rect(sb, sx, barY, slotSz, coverH, new Color(0, 0, 0, 160));
-                var cdSz = Assets.FontSmall.MeasureString($"{cd:F1}");
-                Gfx.Text(sb, Assets.FontSmall, $"{cd:F1}",
-                    new Vector2(sx + (slotSz - cdSz.X) / 2f, barY + slotSz / 2f - 7f),
-                    Theme.Gold);
-            }
-
-        }
-
-        // Hover: the skill's name, cost and why it can't be used right now
-        if (hovered is { } h)
-        {
-            var lines = new List<(string Text, Color Color)> { (Assets.SafeString(h.Skill.Name), Theme.GoldSoft),
-                                                               (LF("mono.world.skill_mana", h.Skill.ManaCost), new Color(120, 170, 255)) };
-            if (!h.HasTarget) lines.Add((L("mono.world.target_label"), new Color(220, 100, 70)));
-            else if (!h.HasMana) lines.Add((L("mono.world.skill_no_mana"), new Color(220, 100, 70)));
-            float w = lines.Max(l => Assets.FontSmall.MeasureString(l.Text).X) + 16;
-            int lh = (int)Assets.FontSmall.LineSpacing;
-            var box = new Rectangle((int)(h.Slot.Center.X - w / 2f), h.Slot.Y - lines.Count * lh - 14, (int)w, lines.Count * lh + 8);
-            box.X = Math.Clamp(box.X, 4, _sw - box.Width - 4);
-            Gfx.Rect(sb, box, Theme.PanelBg);
-            Gfx.Border(sb, box, Theme.Gold * 0.7f);
-            for (int l = 0; l < lines.Count; l++)
-                Gfx.Text(sb, Assets.FontSmall, lines[l].Text, new Vector2(box.X + 8, box.Y + 4 + l * lh), lines[l].Color);
-        }
     }
 
     private void DrawDeathOverlay(SpriteBatch sb)

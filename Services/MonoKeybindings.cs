@@ -28,8 +28,12 @@ public class MonoKeybindings
     public string SelectTarget    { get; set; } = "Tab";
     public string OpenQuestLog    { get; set; } = "J";
     public string OpenMap         { get; set; } = "M";
+    public string OpenCharacter   { get; set; } = "C";
+    public string OpenJobs        { get; set; } = "K";
+    public string OpenSocial      { get; set; } = "O";
+    public string OpenSkills      { get; set; } = "P";
 
-    // Skill bar
+    // Hotbar (its 12 slots; the names stay SkillSlot so saved settings keep their keys)
     public string SkillSlot1 { get; set; } = "D1";
     public string SkillSlot2 { get; set; } = "D2";
     public string SkillSlot3 { get; set; } = "D3";
@@ -39,4 +43,14 @@ public class MonoKeybindings
     public string SkillSlot7 { get; set; } = "D7";
     public string SkillSlot8 { get; set; } = "D8";
     public string SkillSlot9 { get; set; } = "D9";
+    public string SkillSlot10 { get; set; } = "D0";
+    public string SkillSlot11 { get; set; } = "OemMinus";
+    public string SkillSlot12 { get; set; } = "OemPlus";
+
+    /// <summary>The hotbar slots' keys, slot 1 first.</summary>
+    public string[] HotbarKeys() =>
+    [
+        SkillSlot1, SkillSlot2, SkillSlot3, SkillSlot4, SkillSlot5, SkillSlot6,
+        SkillSlot7, SkillSlot8, SkillSlot9, SkillSlot10, SkillSlot11, SkillSlot12,
+    ];
 }
