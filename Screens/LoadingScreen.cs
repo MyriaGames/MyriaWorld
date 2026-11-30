@@ -23,7 +23,9 @@ public class LoadingScreen : Screen
     /// <summary>Online path: loads the game data, opens the game connection to the joined realm and
     /// enters its world with <paramref name="characterName"/>. On failure it returns to the online
     /// character list with the reason.</summary>
-    public static LoadingScreen Online(string characterName) => new((Character?)null, false) { _onlineName = characterName };
+    public static LoadingScreen Online(string characterName) => new() { _onlineName = characterName };
+
+    private LoadingScreen() { }
 
     // ── Resolved after background task ────────────────────────────────────────
     private Character? _player;

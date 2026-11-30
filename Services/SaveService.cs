@@ -89,7 +89,7 @@ public static class SaveService
         {
             if (ItemFactory.TryCreateItem(entry.Id, out var item))
             {
-                item.StackSize = entry.Stack;
+                item!.StackSize = entry.Stack;   // set when TryCreateItem returns true
                 player.Inventory.AddItem(item, player);
             }
         }

@@ -204,11 +204,6 @@ public partial class WorldScreen : Screen
     private const float RoomNameTime = 3f;
     private const float InfoMsgTime  = 2f;
 
-    // ── Quest / save notifications ────────────────────────────────────────────
-    private string _questMsg      = "";
-    private float  _questMsgTimer;
-    private const float QuestMsgTime = 3.5f;
-
     // ── Level-up banner ───────────────────────────────────────────────────────
     private string _levelUpMsg   = "";
     private float  _levelUpTimer;

@@ -240,10 +240,7 @@ public partial class WorldScreen
 
     private void ShowQuestMsg(string msg, Color color)
     {
-        string safe    = WorldDataService.AsciiSafe(msg);
-        _questMsg      = safe;
-        _questMsgTimer = QuestMsgTime;
-        ShowInfo(safe, color);
+        ShowInfo(WorldDataService.AsciiSafe(msg), color);
     }
 
     // ── Layout helpers ────────────────────────────────────────────────────────
