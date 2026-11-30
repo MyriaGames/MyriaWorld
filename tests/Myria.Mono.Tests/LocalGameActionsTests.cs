@@ -320,6 +320,18 @@ public class LocalGameActionsTests
         => Assert.Equal("not_active", Run(Actions.TurnInQuestAsync(KillQuest().Id)).Reason);
 
     [Fact]
+    public void Abandon_RemovesTheQuest_WhichCanBeTakenAgain()
+    {
+        var quest = KillQuest();
+        Assert.True(Run(Actions.AcceptQuestAsync(quest.Id)).Success);
+
+        Assert.True(Run(Actions.AbandonQuestAsync(quest.Id)).Success);
+        Assert.DoesNotContain(_player.ActiveQuests, q => q.Id == quest.Id);
+        Assert.Equal("not_active", Run(Actions.AbandonQuestAsync(quest.Id)).Reason);
+        Assert.True(Run(Actions.AcceptQuestAsync(quest.Id)).Success);
+    }
+
+    [Fact]
     public void Accept_StartsTheQuest_OnlyOnce()
     {
         var quest = KillQuest();

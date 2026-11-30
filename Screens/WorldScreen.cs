@@ -349,10 +349,13 @@ public partial class WorldScreen : Screen
 
         _questLogOverlay.Tracked   += q => _trackedQuest = q;
         _questLogOverlay.Abandoned += q =>
-        {
-            if (_trackedQuest == q) _trackedQuest = null;
-            AddFloatText(LF("mono.world.quest_abandoned", WorldDataService.Localize(q.Name)), Theme.ForegroundDim);
-        };
+            _runner.Run(_actions.AbandonQuestAsync(q.Id), r =>
+            {
+                if (!r.Success) return;   // already gone (e.g. turned in meanwhile)
+                if (_trackedQuest?.Id == q.Id) _trackedQuest = null;
+                _questLogOverlay.QuestRemoved();
+                AddFloatText(LF("mono.world.quest_abandoned", WorldDataService.Localize(q.Name)), Theme.ForegroundDim);
+            });
 
         _player.LeveledUp += OnLevelUp;
         _player.LeveledUp += (_, e) => ShowLevelUpBanner(e.NewLevel);

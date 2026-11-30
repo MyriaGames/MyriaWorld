@@ -11,9 +11,9 @@ namespace Myria.Mono.UI;
 
 /// <summary>
 /// The quest journal (FG10/FG11): Active / Completed tabs, a detail pane with objectives and
-/// rewards, and Track / Abandon actions for active quests. Owns no game rules — Abandon simply
-/// removes the character's live instance from ActiveQuests (the shared template is untouched, so
-/// the quest becomes acceptable again from its giver) and reports it through <see cref="Abandoned"/>.
+/// rewards, and Track / Abandon actions for active quests. Owns no game rules: a confirmed Abandon
+/// is raised through <see cref="Abandoned"/> and the screen runs it through the game actions (the
+/// realm online), which remove the quest from the character.
 /// </summary>
 public sealed class QuestLogOverlay
 {
@@ -21,7 +21,7 @@ public sealed class QuestLogOverlay
 
     /// <summary>Raised when the player picks an active quest to show in the HUD tracker.</summary>
     public event Action<Quest>? Tracked;
-    /// <summary>Raised after an active quest has been removed via the Abandon confirmation.</summary>
+    /// <summary>Raised when the player confirms abandoning an active quest (not yet removed).</summary>
     public event Action<Quest>? Abandoned;
 
     private Character? _player;
@@ -59,6 +59,12 @@ public sealed class QuestLogOverlay
     }
 
     public void Close() { IsOpen = false; _confirmAbandon = null; }
+
+    /// <summary>Keeps the selection inside the list after a quest left it.</summary>
+    public void QuestRemoved()
+    {
+        if (_player != null) _selectedIdx = Math.Min(_selectedIdx, CurrentList.Count - 1);
+    }
 
     /// <summary>Dismisses the abandon confirmation if one is showing. Returns true if it did, so
     /// the caller knows Escape was consumed and shouldn't also close the whole journal.</summary>
@@ -111,8 +117,6 @@ public sealed class QuestLogOverlay
             {
                 var q = _confirmAbandon;
                 _confirmAbandon = null;
-                _player.ActiveQuests.Remove(q);
-                _selectedIdx = Math.Min(_selectedIdx, _player.ActiveQuests.Count - 1);
                 Abandoned?.Invoke(q);
             }
             else if (ConfirmNo(box).Contains(pos)) _confirmAbandon = null;
