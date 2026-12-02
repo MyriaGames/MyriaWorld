@@ -101,7 +101,6 @@
   "mono.world.cant_act_stunned": "Du bist betäubt!",
   "mono.world.cant_cast_silenced": "Du bist verstummt!",
   "mono.world.hud_info": "{0}   St. {1}  {2}",
-  "mono.world.hostile_hud": "! FEINDLICH  {0} am Leben  {1} kehren zurück",
   "mono.world.level_up_now": "Stufenaufstieg!  Jetzt Stufe {0}",
   "mono.world.respawn_timer": "Wiederkehr: {0}s",
   "mono.world.targeting": "Ziel: {0}",

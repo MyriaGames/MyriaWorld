@@ -53,17 +53,6 @@ public partial class WorldScreen
         Gfx.Rect(sb, 14, belowBars, (int)mSz.X + 12, (int)mSz.Y + 2, new Color(0, 0, 0, 110));
         Gfx.Text(sb, Assets.FontSmall, moneyStr, new Vector2(20, belowBars + 1), new Color(200, 185, 115));
 
-        if (_currentRoom?.HasMonsters == true)
-        {
-            int alive      = _monsters.Count(m => m.SpawnFace == _currentFace && m.IsAlive);
-            int respawning = _monsters.Count(m => m.SpawnFace == _currentFace && m.IsRespawning);
-            string danger  = LF("mono.world.hostile_hud", alive, respawning);
-            var dSz = Assets.FontSmall.MeasureString(danger);
-            int dy = belowBars + (int)mSz.Y + 8;
-            Gfx.Rect(sb, 14, dy, (int)dSz.X + 16, (int)dSz.Y + 2, new Color(100, 30, 30, 180));
-            Gfx.Text(sb, Assets.FontSmall, danger, new Vector2(22, dy + 1), new Color(220, 100, 80));
-        }
-
         // GM2: Level-up overlay
         if (_levelUpTimer > 0f)
         {

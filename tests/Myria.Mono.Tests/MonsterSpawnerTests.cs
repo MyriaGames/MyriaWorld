@@ -9,9 +9,9 @@ using Xunit;
 namespace Myria.Mono.Tests;
 
 /// <summary>
-/// Monster spawning: spread over the whole room, each kind in its own large area of it
-/// (<see cref="SpawnAreas"/>), as many as the room's size calls for. Pure data logic, so checked
-/// directly instead of by eyeballing a live session.
+/// Monster spawning: groups of one kind, spread over the whole room with open ground between
+/// them, each kind in its own large area of it (<see cref="SpawnAreas"/>), as many groups as the
+/// room's size calls for. Pure data logic, so checked directly instead of by eyeballing a live session.
 /// </summary>
 public class MonsterSpawnerTests
 {
@@ -29,14 +29,54 @@ public class MonsterSpawnerTests
         => new("Test Room", "") { HasMonsters = true, Monsters = kinds.Length > 0 ? [.. kinds] : [Kind(1, "Goblin")] };
 
     [Fact]
-    public void TheCount_FollowsTheRoomsSize()
+    public void TheGroups_FollowTheRoomsSize()
     {
-        Assert.Equal(MonsterSpawner.MinPerFace, MonsterSpawner.CountFor(100f));
-        Assert.Equal(MonsterSpawner.MaxPerFace, MonsterSpawner.CountFor(1_000_000f));
-        Assert.True(MonsterSpawner.CountFor(14_000f) > MonsterSpawner.CountFor(9_000f));
+        Assert.Equal(MonsterSpawner.MinGroups, MonsterSpawner.GroupsFor(100f));
+        Assert.Equal(MonsterSpawner.MaxGroups, MonsterSpawner.GroupsFor(1_000_000f));
+        Assert.True(MonsterSpawner.GroupsFor(14_000f) > MonsterSpawner.GroupsFor(9_000f));
+    }
 
-        var mesh = MakeSquareMesh();   // 14,400 square units
-        Assert.Equal(MonsterSpawner.CountFor(14_400f), MonsterSpawner.Spawn(mesh, 0, MakeMonsterRoom(), new Random(1)).Count);
+    /// <summary>Group members by their nearest centre: spawns within a group radius of each other chain into one.</summary>
+    private static List<List<MonsterSpawn>> Groups(List<MonsterSpawn> spawns)
+    {
+        var groups = new List<List<MonsterSpawn>>();
+        foreach (var s in spawns)
+        {
+            var g = groups.FirstOrDefault(g => g.Any(o => Vector2.Distance(o.Position, s.Position) <= 2 * MonsterSpawner.GroupRadius));
+            if (g is null) groups.Add([s]); else g.Add(s);
+        }
+        return groups;
+    }
+
+    [Fact]
+    public void ARoom_HasManyMonsters_InGroupsOfOneKind_FarApart()
+    {
+        var mesh = MakeSquareMesh();   // 14,400 square units, a mid-sized monster room
+        var room = MakeMonsterRoom(Kind(1, "Wolf"), Kind(2, "Boar"));
+        for (int seed = 0; seed < 5; seed++)
+        {
+            var spawned = MonsterSpawner.Spawn(mesh, 0, room, new Random(seed));
+            Assert.InRange(spawned.Count, 20, 70);   // the old rule gave 6-16
+            var groups = Groups(spawned);
+            Assert.True(groups.Count >= MonsterSpawner.MinGroups);
+            foreach (var g in groups)
+            {
+                Assert.InRange(g.Count, 1, MonsterSpawner.MaxGroupSize);
+                Assert.Single(g.Select(m => m.Template.Id).Distinct());
+            }
+            // Open ground between groups: from aggro range of one group's edge, the next is out of range.
+            for (int i = 0; i < groups.Count; i++)
+                for (int j = i + 1; j < groups.Count; j++)
+                {
+                    float gap = groups[i].Min(a => groups[j].Min(b => Vector2.Distance(a.Position, b.Position)));
+                    Assert.True(gap > 2 * Myria.Mono.Lib.Monsters.SimMonster.AggroRadius, $"groups {gap:0.0} apart");
+                }
+            // Members never stack on each other.
+            foreach (var g in groups)
+                for (int a = 0; a < g.Count; a++)
+                    for (int b = a + 1; b < g.Count; b++)
+                        Assert.True(Vector2.Distance(g[a].Position, g[b].Position) >= MonsterSpawner.MemberSpacing - 0.01f);
+        }
     }
 
     [Fact]
@@ -68,8 +108,10 @@ public class MonsterSpawnerTests
         Assert.Equal([1, 2], areas.Select(a => a.MonsterId));
         Assert.True(Vector2.Distance(areas[0].Anchor, areas[1].Anchor) > 60f);   // far apart: big halves
 
-        var spawned = Enumerable.Range(0, 10).SelectMany(s => MonsterSpawner.Spawn(mesh, 0, room, new Random(s))).ToList();
-        Assert.All(spawned, m => Assert.Equal(m.Template.Id, SpawnAreas.AreaOf(areas, m.Position)));
+        var groups = Enumerable.Range(0, 10).SelectMany(s => Groups(MonsterSpawner.Spawn(mesh, 0, room, new Random(s)))).ToList();
+        // Each group stands in its kind's area (its centre, the first spawned; members may lean over the line).
+        Assert.All(groups, g => Assert.Equal(g[0].Template.Id, SpawnAreas.AreaOf(areas, g[0].Position)));
+        var spawned = groups.SelectMany(g => g).ToList();
         Assert.Contains(spawned, m => m.Template.Id == 1);
         Assert.Contains(spawned, m => m.Template.Id == 2);
 
