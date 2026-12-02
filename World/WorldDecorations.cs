@@ -4,7 +4,9 @@ using Microsoft.Xna.Framework.Graphics;
 namespace Myria.Mono.World;
 
 /// <summary>
-/// Pre-baked static prop geometry (trees, rocks, pillars, walls) for each zone.
+/// Pre-baked static props (trees, rocks, stumps, mushrooms, roots, mine frames, a well) for each zone.
+/// Only ground-snapped props: the old free-standing walls, beams and snow slabs were authored for a
+/// flat y=0 layout that no longer exists and floated in the air, so they are gone.
 /// Build once in LoadContent; call Draw each frame after the navmesh floor.
 /// </summary>
 public sealed class WorldDecorations : IDisposable
@@ -113,21 +115,6 @@ public sealed class WorldDecorations : IDisposable
             AddTree(v, i, new Vector3( 51f, 0f, z));
         }
 
-        // Central stone obelisk / waypoint marker
-        MeshBuilder.AddBox(v, i,
-            new Vector3(-0.6f, 0f, -0.6f), new Vector3(0.6f, 3.8f, 0.6f),
-            new Color(120, 110, 100), new Color(80, 72, 65));
-        // Cap
-        MeshBuilder.AddBox(v, i,
-            new Vector3(-0.5f, 3.8f, -0.5f), new Vector3(0.5f, 4.6f, 0.5f),
-            new Color(190, 160, 60), new Color(140, 110, 40));
-
-        // Benches/low walls around the obelisk
-        AddBench(v, i, new Vector3(-5f, 0f,  0f),  0f);
-        AddBench(v, i, new Vector3( 5f, 0f,  0f), MathF.PI);
-        AddBench(v, i, new Vector3( 0f, 0f, -5f), MathF.PI / 2f);
-        AddBench(v, i, new Vector3( 0f, 0f,  5f), -MathF.PI / 2f);
-
         // Scattered rocks near corners
         AddRock(v, i, new Vector3(-40f, 0f, -38f), 0.7f);
         AddRock(v, i, new Vector3( 38f, 0f,  36f), 0.8f);
@@ -188,53 +175,16 @@ public sealed class WorldDecorations : IDisposable
             AddTree(v, i, new Vector3(-52f, 0f, z), 2.5f);
             AddTree(v, i, new Vector3( 52f, 0f, z), 2.3f);
         }
-
-        // Low dirt mound / ruined wall fragment (south edge)
-        MeshBuilder.AddBox(v, i,
-            new Vector3(-35f, 0f, 172f), new Vector3(35f, 1.2f, 178f),
-            new Color(105, 78, 48), new Color(72, 52, 30));
     }
 
     // Zone 3 – East Gate (stone, X[60,180] Z[-60,60])
     private static void BuildEastGate(List<VertexPositionColorTexture> v, List<int> i)
     {
-        // Entrance gate — two tall pillars with cross-beam
-        AddPillar(v, i, new Vector3(72f, 0f, -22f), 5.2f);
-        AddPillar(v, i, new Vector3(72f, 0f,  22f), 5.2f);
-        MeshBuilder.AddBox(v, i,
-            new Vector3(70f, 4.9f, -24f), new Vector3(74f, 5.7f, 24f),
-            new Color(88, 84, 80), new Color(60, 57, 54));
-
-        // Inner pillars forming a colonnade
-        float[] colZ  = { -42f, -14f, 14f, 42f };
-        float[] colX  = { 108f, 148f };
-        foreach (float x in colX)
-            foreach (float z in colZ)
-                AddPillar(v, i, new Vector3(x, 0f, z), 4.0f);
-
-        // North and south perimeter walls
-        MeshBuilder.AddBox(v, i,
-            new Vector3(65f, 0f, -57f), new Vector3(178f, 2.0f, -52f),
-            new Color(88, 84, 80), new Color(62, 59, 56));
-        MeshBuilder.AddBox(v, i,
-            new Vector3(65f, 0f, 52f), new Vector3(178f, 2.0f, 57f),
-            new Color(88, 84, 80), new Color(62, 59, 56));
 
         // Rubble / rocks
         AddRock(v, i, new Vector3(118f, 0f, -30f), 1.2f);
         AddRock(v, i, new Vector3(160f, 0f,  28f), 0.9f);
         AddRock(v, i, new Vector3( 90f, 0f,  48f), 1.1f);
-
-        // End-wall with a gate arch shape (back of zone)
-        MeshBuilder.AddBox(v, i,
-            new Vector3(170f, 0f, -55f), new Vector3(178f, 4.5f, -22f),
-            new Color(80, 77, 73), new Color(55, 52, 49));
-        MeshBuilder.AddBox(v, i,
-            new Vector3(170f, 0f,  22f), new Vector3(178f, 4.5f,  55f),
-            new Color(80, 77, 73), new Color(55, 52, 49));
-        MeshBuilder.AddBox(v, i,
-            new Vector3(170f, 4.5f, -55f), new Vector3(178f, 5.5f, 55f),
-            new Color(75, 72, 68), new Color(52, 50, 47));
     }
 
     // Zone 4 – West Meadow (grass, X[-180,-60] Z[-60,60])
@@ -308,25 +258,6 @@ public sealed class WorldDecorations : IDisposable
             new Color(112, 106, 100), new Color(76, 72, 68));
     }
 
-    private static void AddPillar(List<VertexPositionColorTexture> v, List<int> i,
-                                  Vector3 pos, float h = 4.5f)
-    {
-        if (!TryGroundY(pos.X, pos.Z, out float gy)) return;
-        pos = new Vector3(pos.X, gy, pos.Z);
-        if (_scenery?.Place("pillar", pos, h / 4.5f) == true) return;
-
-        // Shaft
-        MeshBuilder.AddBox(v, i,
-            pos + new Vector3(-0.38f, 0f, -0.38f),
-            pos + new Vector3( 0.38f, h,   0.38f),
-            new Color(96, 92, 88), new Color(65, 62, 58));
-        // Capital
-        MeshBuilder.AddBox(v, i,
-            pos + new Vector3(-0.54f, h,       -0.54f),
-            pos + new Vector3( 0.54f, h + 0.3f,  0.54f),
-            new Color(108, 103, 98), new Color(74, 70, 66));
-    }
-
     private static void AddStump(List<VertexPositionColorTexture> v, List<int> i, Vector3 pos)
     {
         if (!TryGroundY(pos.X, pos.Z, out float gy)) return;
@@ -363,31 +294,10 @@ public sealed class WorldDecorations : IDisposable
         AddRock(v, i, new Vector3(-48f, 0f, -410f), 2.2f);
         AddRock(v, i, new Vector3( 10f, 0f, -415f), 1.0f);
 
-        // Ore seam veins running along cave walls (metallic highlight)
-        MeshBuilder.AddBox(v, i,
-            new Vector3(-60f, 0f,   -340f), new Vector3(-50f, 2.8f, -310f),
-            new Color(88, 82, 75), new Color(58, 54, 48));
-        MeshBuilder.AddBox(v, i,
-            new Vector3(-60f, 0.6f, -340f), new Vector3(-50f, 1.2f, -310f),
-            new Color(175, 158, 82), new Color(118, 106, 52));  // gold streak
-        MeshBuilder.AddBox(v, i,
-            new Vector3( 52f, 0f,   -380f), new Vector3( 60f, 3.2f, -350f),
-            new Color(88, 82, 75), new Color(58, 54, 48));
-        MeshBuilder.AddBox(v, i,
-            new Vector3( 52f, 0.8f, -380f), new Vector3( 60f, 1.4f, -350f),
-            new Color(162, 148, 78), new Color(108, 98, 50));
-
         // Collapsed mine supports — broken frames on the floor
         AddTimber(v, i, new Vector3(-15f, 0f, -335f), 2.4f);
         AddTimber(v, i, new Vector3( 12f, 0f, -395f), 2.2f);
 
-        // Far north rockfall blocking passage (suggests deeper dungeon beyond)
-        MeshBuilder.AddBox(v, i,
-            new Vector3(-60f, 0f, -418f), new Vector3( -8f, 4.5f, -412f),
-            new Color(80, 76, 72), new Color(54, 51, 48));
-        MeshBuilder.AddBox(v, i,
-            new Vector3( 15f, 0f, -418f), new Vector3( 60f, 3.8f, -412f),
-            new Color(80, 76, 72), new Color(54, 51, 48));
         AddRock(v, i, new Vector3(  0f, 0f, -413f), 2.4f);
     }
 
@@ -411,50 +321,13 @@ public sealed class WorldDecorations : IDisposable
         AddTree(v, i, new Vector3(330f, 0f,  46f), 2.0f);
         AddTree(v, i, new Vector3(360f, 0f, -50f), 1.6f);
 
-        // Stone waymarker cairn at the turn
-        MeshBuilder.AddBox(v, i,
-            new Vector3(358f, 0f,    -4f), new Vector3(362f, 2.2f,  0f),
-            new Color(105, 100, 92), new Color(70, 66, 60));
-        MeshBuilder.AddBox(v, i,
-            new Vector3(357f, 2.0f,  -5f), new Vector3(363f, 2.5f,  1f),
-            new Color(115, 110, 102), new Color(78, 74, 68));
-        MeshBuilder.AddBox(v, i,
-            new Vector3(356.5f, 2.4f, -5.5f), new Vector3(363.5f, 2.75f, 1.5f),
-            new Color(118, 112, 104), new Color(80, 76, 70));
-
-        // Wind-carved rock arch (suggest alpine exposure)
-        MeshBuilder.AddBox(v, i,
-            new Vector3(380f, 0f,   -55f), new Vector3(388f, 5.5f, -48f),
-            new Color(92, 88, 82), new Color(62, 59, 55));
-        MeshBuilder.AddBox(v, i,
-            new Vector3(392f, 0f,   -55f), new Vector3(400f, 5.5f, -48f),
-            new Color(92, 88, 82), new Color(62, 59, 55));
-        MeshBuilder.AddBox(v, i,
-            new Vector3(380f, 4.8f, -55f), new Vector3(400f, 5.5f, -48f),
-            new Color(98, 93, 87), new Color(65, 62, 57));
-
         AddStump(v, i, new Vector3(340f, 0f, -20f));
     }
 
     // Zone 10 – Plateau South (stone, X[-60,60] Z[300,420])
     private static void BuildPlateauSouth2(List<VertexPositionColorTexture> v, List<int> i)
     {
-        // Extended cliff walls (continuation of zone 7 walls)
-        MeshBuilder.AddBox(v, i,
-            new Vector3(-60f, 0f, 302f), new Vector3(-50f, 6.5f, 418f),
-            new Color(72, 68, 65), new Color(48, 45, 42));
-        MeshBuilder.AddBox(v, i,
-            new Vector3( 50f, 0f, 302f), new Vector3( 60f, 6.5f, 418f),
-            new Color(72, 68, 65), new Color(48, 45, 42));
-
-        // Ancient collapsed wall section (empire ruins)
-        MeshBuilder.AddBox(v, i,
-            new Vector3(-45f, 0f, 338f), new Vector3( 45f, 2.4f, 344f),
-            new Color(82, 78, 73), new Color(56, 52, 48));
-        MeshBuilder.AddBox(v, i,    // gap in wall (collapsed section)
-            new Vector3(-45f, 0f, 338f), new Vector3(-20f, 2.4f, 344f),
-            new Color(82, 78, 73), new Color(56, 52, 48));
-        AddRock(v, i, new Vector3( 15f, 0f, 341f), 1.8f);  // rubble in gap
+        AddRock(v, i, new Vector3( 15f, 0f, 341f), 1.8f);
 
         // Boulders along the pass
         AddRock(v, i, new Vector3(-32f, 0f, 316f), 1.6f);
@@ -463,33 +336,6 @@ public sealed class WorldDecorations : IDisposable
         AddRock(v, i, new Vector3( 38f, 0f, 382f), 1.8f);
         AddRock(v, i, new Vector3(-40f, 0f, 405f), 1.5f);
         AddRock(v, i, new Vector3( 12f, 0f, 412f), 1.0f);
-
-        // Heavy snow cover (more than zone 7)
-        Color snowB = new Color(215, 222, 230);
-        Color snowD = new Color(180, 188, 198);
-        MeshBuilder.AddBox(v, i,
-            new Vector3(-60f, 0f, 310f), new Vector3(-48f, 0.18f, 360f), snowB, snowD);
-        MeshBuilder.AddBox(v, i,
-            new Vector3( 46f, 0f, 320f), new Vector3( 60f, 0.18f, 380f), snowB, snowD);
-        MeshBuilder.AddBox(v, i,
-            new Vector3(-60f, 0f, 375f), new Vector3(-50f, 0.15f, 418f), snowB, snowD);
-        MeshBuilder.AddBox(v, i,
-            new Vector3( 48f, 0f, 370f), new Vector3( 60f, 0.15f, 418f), snowB, snowD);
-        MeshBuilder.AddBox(v, i,
-            new Vector3(-20f, 0f, 410f), new Vector3( 20f, 0.12f, 418f), snowB, snowD);
-
-        // Stone distance markers
-        MeshBuilder.AddBox(v, i,
-            new Vector3(-4f, 0f, 325f), new Vector3(4f, 1.8f, 327f),
-            new Color(100, 95, 88), new Color(68, 64, 58));
-        MeshBuilder.AddBox(v, i,
-            new Vector3(-4f, 0f, 395f), new Vector3(4f, 1.6f, 397f),
-            new Color(100, 95, 88), new Color(68, 64, 58));
-
-        // Frozen stream suggestion crossing the pass
-        MeshBuilder.AddBox(v, i,
-            new Vector3(-30f, 0.02f, 357f), new Vector3(30f, 0.06f, 362f),
-            new Color(195, 210, 230), new Color(160, 176, 198));
     }
 
     // Zone 11 – Whispering Woods (grass, X[180,300] Z[60,180])
@@ -520,33 +366,11 @@ public sealed class WorldDecorations : IDisposable
         foreach (var (x, z, h) in trees)
             AddTree(v, i, new Vector3(x, 0f, z), h);
 
-        // Mossy rocks (greenish tint, suggested by custom color)
-        MeshBuilder.AddBox(v, i,
-            new Vector3(228f, 0f, 102f), new Vector3(236f, 0.7f, 110f),
-            new Color(88, 105, 78), new Color(60, 72, 52));
-        MeshBuilder.AddBox(v, i,
-            new Vector3(234f, 0.65f, 104f), new Vector3(242f, 0.98f, 108f),
-            new Color(98, 116, 85), new Color(68, 80, 58));
-        MeshBuilder.AddBox(v, i,
-            new Vector3(258f, 0f,  152f), new Vector3(268f, 0.72f, 162f),
-            new Color(85, 102, 75), new Color(58, 70, 50));
-        MeshBuilder.AddBox(v, i,
-            new Vector3(262f, 0.68f, 155f), new Vector3(270f, 1.0f, 160f),
-            new Color(95, 112, 82), new Color(65, 78, 55));
-
         // Root ridges around the largest trees
         AddRoots(v, i, new Vector3(210f, 0f,  66f), 1.4f);
         AddRoots(v, i, new Vector3(278f, 0f,  66f), 1.5f);
         AddRoots(v, i, new Vector3(184f, 0f, 132f), 1.3f);
         AddRoots(v, i, new Vector3(296f, 0f, 130f), 1.4f);
-
-        // Fallen logs in clearing
-        MeshBuilder.AddBox(v, i,
-            new Vector3(228f, 0f, 120f), new Vector3(255f, 0.55f, 126f),
-            new Color(88, 60, 28), new Color(60, 40, 16));
-        MeshBuilder.AddBox(v, i,
-            new Vector3(238f, 0f, 138f), new Vector3(242f, 0.52f, 168f),
-            new Color(84, 58, 26), new Color(58, 38, 14));
 
         // Stumps
         AddStump(v, i, new Vector3(222f, 0f,  90f));
@@ -611,29 +435,6 @@ public sealed class WorldDecorations : IDisposable
             new Color(90, 64, 34), new Color(62, 44, 22));
     }
 
-    private static void AddBench(List<VertexPositionColorTexture> v, List<int> i,
-                                 Vector3 pos, float yawRad)
-    {
-        if (!TryGroundY(pos.X, pos.Z, out float gy)) return;
-        pos = new Vector3(pos.X, gy, pos.Z);
-
-        // Seat
-        float cos = MathF.Cos(yawRad), sin = MathF.Sin(yawRad);
-        // Rotate offset (1.4, 0, 0) by yaw
-        var offset = new Vector3(cos * 1.4f, 0f, sin * 1.4f);
-        var centre = pos + offset;
-        MeshBuilder.AddBox(v, i,
-            centre + new Vector3(-1.1f, 0f,    -0.28f),
-            centre + new Vector3( 1.1f, 0.48f,  0.28f),
-            new Color(95, 72, 45), new Color(65, 48, 28));
-        // Legs
-        foreach (float lx in new[] { -0.85f, 0.85f })
-            MeshBuilder.AddBox(v, i,
-                centre + new Vector3(lx - 0.1f, 0f,    -0.22f),
-                centre + new Vector3(lx + 0.1f, 0.46f,  0.22f),
-                new Color(78, 58, 34), new Color(52, 38, 20));
-    }
-
     // Zone 5 – Lumina Caves entrance (stone, X[-60,60] Z[-300,-180])
     private static void BuildCaveEntrance(List<VertexPositionColorTexture> v, List<int> i)
     {
@@ -658,14 +459,6 @@ public sealed class WorldDecorations : IDisposable
         // Rubble pile at far north wall
         AddRock(v, i, new Vector3(-35f, 0f, -295f), 2.0f);
         AddRock(v, i, new Vector3( 35f, 0f, -295f), 1.8f);
-
-        // Ore-seam hint — darker angular blocks on cave walls
-        MeshBuilder.AddBox(v, i,
-            new Vector3(-60f, 0f,   -220f), new Vector3(-52f, 2.5f, -190f),
-            new Color(80, 75, 68), new Color(52, 48, 42));
-        MeshBuilder.AddBox(v, i,
-            new Vector3( 52f, 0f,   -255f), new Vector3( 60f, 3.0f, -220f),
-            new Color(80, 75, 68), new Color(52, 48, 42));
     }
 
     // Zone 6 – Nuvmito Trail (grass, X[180,300] Z[-60,60])
@@ -690,19 +483,6 @@ public sealed class WorldDecorations : IDisposable
         AddRock(v, i, new Vector3(270f, 0f, -30f), 0.9f);
         AddRock(v, i, new Vector3(285f, 0f,  10f), 1.2f);
 
-        // Fallen log across trail
-        MeshBuilder.AddBox(v, i,
-            new Vector3(225f, 0f,   -14f), new Vector3(242f, 0.55f, 14f),
-            new Color(94, 62, 30), new Color(64, 42, 18));
-
-        // Old Myriac stone waymarker post
-        MeshBuilder.AddBox(v, i,
-            new Vector3(230f, 0f,   -0.4f), new Vector3(232f, 2.6f,  0.4f),
-            new Color(105, 100, 92), new Color(70, 66, 60));
-        MeshBuilder.AddBox(v, i,
-            new Vector3(229.2f, 2.5f, -0.7f), new Vector3(232.8f, 2.85f, 0.7f),
-            new Color(115, 110, 100), new Color(78, 74, 68));
-
         // Stumps
         AddStump(v, i, new Vector3(256f, 0f, -38f));
         AddStump(v, i, new Vector3(272f, 0f,  34f));
@@ -711,25 +491,6 @@ public sealed class WorldDecorations : IDisposable
     // Zone 7 – Plateau Pass (stone, X[-60,60] Z[180,300])
     private static void BuildPlateauPass(List<VertexPositionColorTexture> v, List<int> i)
     {
-        // Cliff-face walls flanking the pass (east and west)
-        MeshBuilder.AddBox(v, i,
-            new Vector3(-60f, 0f, 182f), new Vector3(-50f, 5.5f, 298f),
-            new Color(78, 74, 70), new Color(52, 49, 46));
-        MeshBuilder.AddBox(v, i,
-            new Vector3( 50f, 0f, 182f), new Vector3( 60f, 5.5f, 298f),
-            new Color(78, 74, 70), new Color(52, 49, 46));
-
-        // Buttress blocks jutting from the cliff walls
-        float[] buttressZ = { 200f, 225f, 252f, 278f };
-        foreach (float bz in buttressZ)
-        {
-            MeshBuilder.AddBox(v, i,
-                new Vector3(-50f, 0f, bz - 4f), new Vector3(-40f, 3.5f, bz + 4f),
-                new Color(85, 80, 76), new Color(57, 54, 50));
-            MeshBuilder.AddBox(v, i,
-                new Vector3( 40f, 0f, bz - 4f), new Vector3( 50f, 3.5f, bz + 4f),
-                new Color(85, 80, 76), new Color(57, 54, 50));
-        }
 
         // Boulders and scree on the pass floor
         AddRock(v, i, new Vector3(-30f, 0f, 196f), 1.5f);
@@ -738,27 +499,6 @@ public sealed class WorldDecorations : IDisposable
         AddRock(v, i, new Vector3( 35f, 0f, 258f), 1.4f);
         AddRock(v, i, new Vector3(-28f, 0f, 275f), 1.3f);
         AddRock(v, i, new Vector3( 12f, 0f, 290f), 1.6f);
-
-        // Snow patches on boulder tops and against the cliff
-        Color snowBright = new Color(210, 218, 225);
-        Color snowDark   = new Color(175, 185, 195);
-        MeshBuilder.AddBox(v, i,
-            new Vector3(-60f, 0f, 210f), new Vector3(-48f, 0.15f, 240f),
-            snowBright, snowDark);
-        MeshBuilder.AddBox(v, i,
-            new Vector3( 46f, 0f, 245f), new Vector3( 60f, 0.15f, 275f),
-            snowBright, snowDark);
-        MeshBuilder.AddBox(v, i,
-            new Vector3(-60f, 0f, 268f), new Vector3(-50f, 0.12f, 290f),
-            snowBright, snowDark);
-
-        // Stone distance markers
-        MeshBuilder.AddBox(v, i,
-            new Vector3(-4f, 0f, 210f), new Vector3(4f, 1.8f, 212f),
-            new Color(100, 95, 88), new Color(68, 64, 58));
-        MeshBuilder.AddBox(v, i,
-            new Vector3(-4f, 0f, 268f), new Vector3(4f, 1.8f, 270f),
-            new Color(100, 95, 88), new Color(68, 64, 58));
     }
 
     private static void AddWell(List<VertexPositionColorTexture> v, List<int> i, Vector3 pos)
