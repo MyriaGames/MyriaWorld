@@ -71,6 +71,15 @@ public sealed class SceneryPlacer
         foreach (var b in buildings)
         {
             if (!_cfg.Buildings.TryGetValue(b.Name, out var file) || _lib.Scenery(file) is not { } model) continue;
+            if (b.House is { } house)
+            {
+                // Laid out by the town (Royas): at its plot, the door toward the NPC's spot.
+                var toDoor = house - new Vector2(b.CenterX, b.CenterZ);
+                if (toDoor.LengthSquared() < 0.01f) toDoor = Vector2.UnitY;
+                toDoor.Normalize();
+                AddBuilding(mesh, heights, model, house, _cfg.BuildingWidth / Math.Max(model.Size.X, model.Size.Z), toDoor);
+                continue;
+            }
             var npc = new System.Numerics.Vector2(b.CenterX, b.CenterZ);
             int face = mesh.FindFaceIndex(npc);
             if (face < 0) continue;

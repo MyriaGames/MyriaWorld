@@ -49,6 +49,8 @@ public sealed class WorldPaths : IDisposable
 
                 var other = mesh.Faces[neighbor];
                 if (!EligibleTerrain.Contains(other.Terrain)) continue;
+                // A valley town (Royas) has its own path faces; no strips across its pieces.
+                if (TerrainDetail.For(heights) is { } detail && (detail.Covers(fi) || detail.Covers(neighbor))) continue;
 
                 Vector2 a = FaceCentroid(mesh, fi);
                 Vector2 b = FaceCentroid(mesh, neighbor);

@@ -14,4 +14,14 @@ public static class NavMeshXnaExtensions
     public static int FindFaceIndex(this NavMesh mesh, Vector2 xz) => mesh.FindFaceIndex(xz.ToNumerics());
 
     public static NavFace? FaceAt(this NavMesh mesh, Vector2 xz) => mesh.FaceAt(xz.ToNumerics());
+
+    public static bool Encloses(this Wall wall, Vector2 p) => wall.Encloses(p.ToNumerics());
+
+    public static float DistanceTo(this WallSet walls, Vector2 p) => walls.DistanceTo(p.ToNumerics());
+
+    public static float DistanceTo(this Brook brook, Vector2 p) => brook.DistanceTo(p.ToNumerics());
+
+    /// <summary><see cref="WallSet.DistanceToSegment"/> for MonoGame vectors.</summary>
+    public static float DistanceToSegment(Vector2 p, Vector2 a, Vector2 b) =>
+        WallSet.DistanceToSegment(p.ToNumerics(), a.ToNumerics(), b.ToNumerics());
 }

@@ -36,4 +36,18 @@ public class NpcReachTests
     [Fact]
     public void AnUnknownNpc_IsNeverNear()
         => Assert.False(Reach().IsNear("nobody", new Vector2(10, 50)));
+
+    [Fact]
+    public void InAWalledTown_TheNpcIsNear_FromEveryFaceInsideTheWalls()
+    {
+        // A town 0..200 split into its room's face (x 0..40) and a far face of no room (x 160..200),
+        // with a gap between them (a brook); the wall runs round the whole town.
+        var mesh = new NavMesh(
+            [new(0, 0), new(40, 0), new(40, 100), new(0, 100), new(160, 0), new(200, 0), new(200, 100), new(160, 100)],
+            [new NavFace { VertexIndices = [0, 1, 2, 3], RoomId = 1 }, new NavFace { VertexIndices = [4, 5, 6, 7] }],
+            walls: new WallSet([new Wall("Town", [new(0, 0), new(200, 0), new(200, 100), new(0, 100)], [])]));
+        var reach = new NpcReach(mesh, id => id == 1 ? Town : null);
+        Assert.True(reach.IsNear("smith", new Vector2(190, 50)));       // across the brook, still in town
+        Assert.False(Reach().IsNear("smith", new Vector2(190, 50)));    // no wall: only near the room's face
+    }
 }

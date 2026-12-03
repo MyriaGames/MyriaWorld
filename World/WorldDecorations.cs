@@ -20,6 +20,7 @@ public sealed class WorldDecorations : IDisposable
     // hardcoded y=0 the zone builders were authored against.
     private static NavMesh? _mesh;
     private static float[]  _heights = [];
+    private static bool     _townDressing;
 
     // ── Public API ────────────────────────────────────────────────────────────
 
@@ -36,7 +37,7 @@ public sealed class WorldDecorations : IDisposable
         var verts = new List<VertexPositionColorTexture>();
         var idx   = new List<int>();
 
-        BuildLumina(verts, idx);
+        BuildRoyasValley(verts, idx);
         BuildForestEdge(verts, idx);
         BuildSouthFields(verts, idx);
         BuildEastGate(verts, idx);
@@ -72,6 +73,8 @@ public sealed class WorldDecorations : IDisposable
     {
         if (_mesh == null) { y = 0f; return true; }
         int fi = _mesh.FindFaceIndex(new Vector2(x, z));
+        // Walled towns are dressed by their own layout (the old zone props predate them).
+        if (!_townDressing && _mesh.Walls.Walls.Any(w => w.Encloses(new Vector2(x, z)))) { y = 0f; return false; }
         if (fi < 0) { y = 0f; return false; }
         y = TerrainHeights.GetHeight(_heights, _mesh, fi, x, z);
         return true;
@@ -98,28 +101,19 @@ public sealed class WorldDecorations : IDisposable
 
     // ── Zone builders ─────────────────────────────────────────────────────────
 
-    // Zone 0 – Lumina (grass plaza, X[-60,60] Z[-60,60])
-    private static void BuildLumina(List<VertexPositionColorTexture> v, List<int> i)
+    // Royas, the valley village: trees on its slopes, rocks and bushes by the brook.
+    private static void BuildRoyasValley(List<VertexPositionColorTexture> v, List<int> i)
     {
-        // Perimeter trees — pull in 8 u from each edge so they're inside the face
-        float[] northSouthX = { -44, -28, -12, 12, 28, 44 };
-        foreach (float x in northSouthX)
+        if (_mesh == null) return;
+        _townDressing = true;
+        foreach (var (kind, spot, size) in RoyasValley.Dressing(_mesh))
         {
-            AddTree(v, i, new Vector3(x, 0f, -51f));
-            AddTree(v, i, new Vector3(x, 0f,  51f));
+            var pos = new Vector3(spot.X, 0f, spot.Y);
+            if (kind == "tree") AddTree(v, i, pos, 2.4f * size);
+            else if (kind == "rock") AddRock(v, i, pos, size);
+            else if (TryGroundY(spot.X, spot.Y, out float gy)) _scenery?.Place(kind, new Vector3(spot.X, gy, spot.Y), size);
         }
-        float[] eastWestZ = { -42, -22, 0f, 22, 42 };
-        foreach (float z in eastWestZ)
-        {
-            AddTree(v, i, new Vector3(-51f, 0f, z));
-            AddTree(v, i, new Vector3( 51f, 0f, z));
-        }
-
-        // Scattered rocks near corners
-        AddRock(v, i, new Vector3(-40f, 0f, -38f), 0.7f);
-        AddRock(v, i, new Vector3( 38f, 0f,  36f), 0.8f);
-        AddRock(v, i, new Vector3(-35f, 0f,  40f), 0.6f);
-        AddRock(v, i, new Vector3( 40f, 0f, -40f), 0.9f);
+        _townDressing = false;
     }
 
     // Zone 1 – Forest Edge (grass, X[-60,60] Z[-180,-60])

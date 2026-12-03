@@ -34,6 +34,7 @@ public partial class WorldScreen : Screen
     private NavMeshRenderer   _navRenderer  = null!;
     private WorldDecorations  _decorations  = null!;
     private WorldPaths        _paths        = null!;
+    private readonly BrookRenderer _brooks = new();
 
     // Character mesh
     private VertexPositionColorTexture[] _playerVerts = null!;
@@ -338,6 +339,7 @@ public partial class WorldScreen : Screen
         _scenery = _models is null ? null : new SceneryPlacer(_models);
         _decorations = new WorldDecorations();
         _decorations.Build(gd, _navMesh, _heights, _scenery);
+        _brooks.Build(_navMesh, _heights);
         _paths = new WorldPaths();
         _paths.Build(gd, _navMesh, _heights);
         (_buildings, _waypoints) = WorldDecorationSpawner.Build(_navMesh, _heights);

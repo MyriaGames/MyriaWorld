@@ -1,7 +1,8 @@
+using Microsoft.Xna.Framework;
+
 namespace Myria.Mono.World;
 
-/// <summary>
-/// Links a world building (placed by WorldDecorationSpawner) to the NPC that lives inside it.
-/// The NPC is placed at the building center; the player walks in physically (no collision).
-/// </summary>
-public sealed record WorldBuilding(string Name, string NpcId, float CenterX, float CenterZ);
+/// <summary>A building in a town: its NPC (empty: a plain house) stands at (CenterX, CenterZ), in
+/// front of the door; <paramref name="House"/> is the building's own centre (null: set back from
+/// the NPC, away from its face's centre).</summary>
+public sealed record WorldBuilding(string Name, string NpcId, float CenterX, float CenterZ, Vector2? House = null);

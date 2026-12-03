@@ -11,15 +11,6 @@ namespace Myria.Mono.World;
 /// </summary>
 public static class WorldDecorationSpawner
 {
-    // Pre-planned building positions for Royas (face index, center X, center Z, name, npcId)
-    private static readonly (int face, float cx, float cz, string name, string npcId)[] RoyasLayout =
-    [
-        (  0,  10f,  30f, "Healer's House",  "healer_default"    ),
-        (  0, -18f,  20f, "Villager House",  "villager_ceralith"  ),
-        ( 71, -25f, -52f, "Smithy",          "smith_default"      ),
-        ( 71,  -5f, -52f, "Trading Post",    "trader_default"     ),
-    ];
-
     // Waypoints: one shrine per city center (keyed by roomId)
     private static readonly (int roomId, string name)[] WaypointDefs =
     [
@@ -39,9 +30,8 @@ public static class WorldDecorationSpawner
         {
             if (Myria.Mono.Lib.Navigation.GuildPlots.IsInterior(navMesh.Faces[fi])) continue;   // interiors get walls instead
             PlaceWaypointIfNeeded(navMesh, fi, heights, waypoints);
-            foreach (var e in RoyasLayout)
-                if (e.face == fi) buildings.Add(new WorldBuilding(e.name, e.npcId, e.cx, e.cz));
         }
+        buildings.AddRange(RoyasValley.Buildings(navMesh));   // Royas' houses along its path
         return (buildings, waypoints);
     }
 

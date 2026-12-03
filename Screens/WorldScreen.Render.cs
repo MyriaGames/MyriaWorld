@@ -76,6 +76,11 @@ public partial class WorldScreen
         // both drawn flush against the floor, before props/characters on top of them.
         _paths.Draw(gd, _effect);
 
+        // Brooks: channel, bridges and flowing water (Royas).
+        _brooks.Draw(gd, _effect, (float)(Environment.TickCount64 % 1_000_000) / 1000f);
+        gd.RasterizerState = RasterizerState.CullClockwise;
+        _effect.TextureEnabled = true;
+
         // Every prop/character mesh below shares the same neutral grain texture,
         // multiplied by each mesh's own per-face vertex-color shading.
         _effect.Texture = ProceduralTextures.Detail;

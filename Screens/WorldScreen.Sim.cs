@@ -291,6 +291,7 @@ public partial class WorldScreen
         // quest objectives, for one).
         if (_currentRoom != null) _player.CurrentRoomId = _currentRoom.Id;
 
+        string previousName = _roomName;
         _roomName = _currentRoom != null
             ? WorldDataService.GetRoomName(_currentRoom)
             : face?.RoomName ?? "";
@@ -315,7 +316,8 @@ public partial class WorldScreen
             AudioService.SetAmbientZone(_currentTerrain);
         }
 
-        if (announce && _roomName.Length > 0)
+        // Only when the name changes: a town of several faces (Royas) is one place.
+        if (announce && _roomName.Length > 0 && _roomName != previousName)
         {
             _roomNameTimer = RoomNameTime;   // the banner says "hostile area" under the name itself
         }

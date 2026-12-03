@@ -111,7 +111,10 @@
       "Healer's House": "buildings/house.glb",
       "Villager House": "buildings/house.glb",
       "Smithy":         "buildings/lumbermill.glb",
-      "Trading Post":   "buildings/market.glb"
+      "Trading Post":   "buildings/market.glb",
+      "Adventurers' Guild": "buildings/barracks.glb",
+      "House":          "buildings/house.glb",
+      "Mill":           "buildings/mill.glb"
     },
     "buildingWidth": 11,
     "facing": 0,
