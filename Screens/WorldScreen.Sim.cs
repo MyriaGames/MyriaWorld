@@ -89,6 +89,7 @@ public partial class WorldScreen
         string ctx = _isDead               ? "death"
                    : _battleMusicHold > 0f ? "battle"
                    : Indoors               ? "interior"
+                   : _currentRoom?.IsCity == true ? "town"   // a village of grass and paths too (Royas)
                    : _currentTerrain switch
                      {
                          "city"              => "town",

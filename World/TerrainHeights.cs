@@ -7,7 +7,7 @@ namespace Myria.Mono.World;
 /// Each terrain type has a fixed base elevation (city=0, grass=4, stone=14, etc.)
 /// plus smooth fractal noise scaled by an amplitude per terrain type.
 /// The navmesh stays flat (Y=0) for collision/pathfinding; heights are visual only.
-/// Brook towns (Royas) are shaped in more detail by <see cref="TerrainDetail"/>.
+/// Valleys (Royas') are shaped in more detail by <see cref="TerrainDetail"/>.
 /// </summary>
 public static class TerrainHeights
 {
@@ -39,7 +39,7 @@ public static class TerrainHeights
             var   vtx  = navMesh.Vertices[i];
             heights[i] = b + FractalNoise(vtx.X, vtx.Y) * a;
         }
-        // Brook towns (Royas) get detailed valley ground on top (registered with this array).
+        // Valleys (Royas' Borogirotsu) get detailed ground on top (registered with this array).
         TerrainDetail.Apply(navMesh, heights, RoyasValley.Plots(navMesh));
         return heights;
     }
@@ -62,7 +62,14 @@ public static class TerrainHeights
     public static float GetHeight(float[] heights, NavMesh mesh, int faceIndex, float x, float z)
     {
         if (faceIndex < 0 || faceIndex >= mesh.Faces.Length) return 0f;
-        if (TerrainDetail.For(heights) is { } detail && detail.Covers(faceIndex)) return detail.Height(x, z);
+        if (TerrainDetail.For(heights) is { } detail && detail.Covers(faceIndex)) return detail.Walk(mesh.Faces[faceIndex], new Vector2(x, z));
+        return GetFaceHeight(heights, mesh, faceIndex, x, z);
+    }
+
+    /// <summary>Height at (x, z) from the face's own corner heights (no valley detail).</summary>
+    public static float GetFaceHeight(float[] heights, NavMesh mesh, int faceIndex, float x, float z)
+    {
+        if (faceIndex < 0 || faceIndex >= mesh.Faces.Length) return 0f;
         var idxs = mesh.Faces[faceIndex].VertexIndices;
         if (idxs.Length < 3) return 0f;
 

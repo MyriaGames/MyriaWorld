@@ -105,15 +105,16 @@ public sealed class NavMeshRenderer : IDisposable
             }
         }
 
-        // Mountain slopes closing the valley behind a brook town's walls: grass low, rock high.
-        foreach (var slope in detail?.Slopes ?? [])
+        // The mountains round a valley and its lake beds: forest low, then rock, snow on the high west.
+        if (detail?.Mountains is { } m)
         {
-            var p = slope.Points;
-            for (int u = 0; u < p.GetLength(0) - 1; u++)
-                for (int w = 0; w < p.GetLength(1) - 1; w++)
+            var p = m.Points;
+            for (int u = 0; u < m.Terrain.GetLength(0); u++)
+                for (int w = 0; w < m.Terrain.GetLength(1); w++)
                 {
+                    if (m.Terrain[u, w] is not { } terrain) continue;
                     Vector3 a = p[u, w], b = p[u + 1, w], c = p[u + 1, w + 1], d = p[u, w + 1];
-                    var bucket = Bucket((a.Y + b.Y + c.Y + d.Y) / 4f > 13f ? "stone" : "grass");
+                    var bucket = Bucket(terrain);
                     int s = bucket.v.Count;
                     foreach (var q in new[] { a, b, c, d }) bucket.v.Add(Vertex(q.X, q.Y, q.Z));
                     bucket.idx.AddRange([s, s + 1, s + 2, s, s + 2, s + 3]);
@@ -142,7 +143,7 @@ public sealed class NavMeshRenderer : IDisposable
             var face = mesh.Faces[fi];
             foreach (var (other, va, vb) in face.Portals)
             {
-                if (detail != null && (detail.Covers(fi) || detail.Covers(other))) continue;   // none across a valley town
+                if (detail != null && (detail.Covers(fi) || detail.Covers(other))) continue;   // none across a valley
                 var key = (Math.Min(va, vb), Math.Max(va, vb));
                 if (!seen.Add(key)) continue;
                 var a = mesh.Vertices[va];
@@ -154,34 +155,121 @@ public sealed class NavMeshRenderer : IDisposable
         _portalLines = lines.ToArray();
     }
 
-    /// <summary>A covered face's floor: every fan triangle cut into TerrainDetail.Subdivisions² pieces,
-    /// heights from the detail (the same cut on every triangle, so shared edges line up).</summary>
+    /// <summary>A valley face's floor: every fan triangle cut into pieces of
+    /// <see cref="TerrainDetail.CellFor"/> (fine in the village, coarser beyond), and cut finer again
+    /// near the stream so its bed shows; heights from the detail. Where a finer piece meets a coarser
+    /// one, its edge follows the coarser one's straight line, so there is no crack. Neighbouring fan
+    /// triangles and faces may cut a shared edge differently, so those edges also get a short skirt
+    /// down, hiding any hairline crack.</summary>
     private static void AddDetailed((List<VertexPositionColorTexture> v, List<int> idx) bucket, NavMesh mesh, NavFace face, TerrainDetail detail)
     {
-        const float tile = 3.0f;
-        const int n = TerrainDetail.Subdivisions;
         var idx = face.VertexIndices;
-        for (int t = 1; t < idx.Length - 1; t++)
+        float cell = TerrainDetail.CellFor(face);
+        var corners = idx.Select(i => (Vector2)mesh.Vertices[i]).ToArray();
+        // Skirts: round the face and along the fan's inner edges.
+        for (int e = 0; e < corners.Length; e++) AddSkirt(bucket, detail, corners[e], corners[(e + 1) % corners.Length]);
+        for (int t = 2; t < corners.Length - 1; t++) AddSkirt(bucket, detail, corners[0], corners[t]);
+        for (int t = 1; t < corners.Length - 1; t++) AddFan(bucket, detail, corners[0], corners[t], corners[t + 1], cell);
+    }
+
+    private static VertexPositionColorTexture FloorVertex(Vector2 p, float h)
+    {
+        const float tile = 3.0f;
+        float shade = MathHelper.Clamp(0.92f + h * 0.01f, 0.8f, 1.08f);
+        return new VertexPositionColorTexture(new Vector3(p.X, h, p.Y), new Color(shade, shade, shade), p / tile);
+    }
+
+    private static void AddSkirt((List<VertexPositionColorTexture> v, List<int> idx) bucket, TerrainDetail detail, Vector2 a, Vector2 b)
+    {
+        int steps = TerrainDetail.Steps(Vector2.Distance(a, b));
+        for (int k = 0; k < steps; k++)
         {
-            Vector2 a = mesh.Vertices[idx[0]], b = mesh.Vertices[idx[t]], c = mesh.Vertices[idx[t + 1]];
-            int start = bucket.v.Count;
-            // Rows i (from a toward b), columns j (toward c): point = a + (b-a)*i/n + (c-a)*j/n, i+j <= n.
-            for (int i = 0; i <= n; i++)
-                for (int j = 0; i + j <= n; j++)
-                {
-                    var p = a + (b - a) * (i / (float)n) + (c - a) * (j / (float)n);
-                    float h = detail.Height(p);
-                    float shade = MathHelper.Clamp(0.92f + h * 0.01f, 0.8f, 1.08f);
-                    bucket.v.Add(new VertexPositionColorTexture(new Vector3(p.X, h, p.Y), new Color(shade, shade, shade), p / tile));
-                }
-            int Index(int i, int j) => start + i * (n + 1) - i * (i - 1) / 2 + j;
-            for (int i = 0; i < n; i++)
-                for (int j = 0; i + j < n; j++)
-                {
-                    bucket.idx.AddRange([Index(i, j), Index(i + 1, j), Index(i, j + 1)]);
-                    if (i + j + 1 < n) bucket.idx.AddRange([Index(i + 1, j), Index(i + 1, j + 1), Index(i, j + 1)]);
-                }
+            Vector2 p = Vector2.Lerp(a, b, k / (float)steps), q = Vector2.Lerp(a, b, (k + 1) / (float)steps);
+            float hp = detail.Floor(p), hq = detail.Floor(q);
+            int s = bucket.v.Count;
+            bucket.v.Add(FloorVertex(p, hp)); bucket.v.Add(FloorVertex(q, hq));
+            bucket.v.Add(FloorVertex(q, hq - 0.4f)); bucket.v.Add(FloorVertex(p, hp - 0.4f));
+            bucket.idx.AddRange([s, s + 1, s + 2, s, s + 2, s + 3]);
         }
+    }
+
+    /// <summary>One fan triangle (a, b, c): a grid of n x n small triangles, those near the stream
+    /// cut r x r again.</summary>
+    private static void AddFan((List<VertexPositionColorTexture> v, List<int> idx) bucket, TerrainDetail detail,
+                               Vector2 a, Vector2 b, Vector2 c, float cell)
+    {
+        int n = TerrainDetail.Steps(MathF.Max(Vector2.Distance(a, b), MathF.Max(Vector2.Distance(b, c), Vector2.Distance(a, c))), cell);
+        Vector2 P(int i, int j) => a + (b - a) * (i / (float)n) + (c - a) * (j / (float)n);
+        int start = bucket.v.Count;
+        var h = new float[n + 1, n + 1];
+        // Rows i (from a toward b), columns j (toward c), i + j <= n.
+        for (int i = 0; i <= n; i++)
+            for (int j = 0; i + j <= n; j++)
+            {
+                var p = P(i, j);
+                h[i, j] = detail.Floor(p);
+                bucket.v.Add(FloorVertex(p, h[i, j]));
+            }
+        int Index(int i, int j) => start + i * (n + 1) - i * (i - 1) / 2 + j;
+
+        // How many times finer near the stream (none where the cells are fine already).
+        float piece = Vector2.Distance(a, b) / n;
+        int r = (int)MathF.Ceiling(MathF.Max(piece, MathF.Max(Vector2.Distance(b, c), Vector2.Distance(a, c)) / n) / TerrainDetail.CellSize);
+        float near = detail.StreamHalf + 3f;
+        var nearV = new bool[n + 1, n + 1];
+        if (r > 1)
+            for (int i = 0; i <= n; i++)
+                for (int j = 0; i + j <= n; j++) nearV[i, j] = detail.StreamDistance(P(i, j)) < near;
+        // Up triangle U(i,j) = (i,j),(i+1,j),(i,j+1), i+j < n; down D(i,j) = (i+1,j),(i+1,j+1),(i,j+1), i+j < n-1.
+        bool Up(int i, int j) => r > 1 && i >= 0 && j >= 0 && i + j < n && (nearV[i, j] || nearV[i + 1, j] || nearV[i, j + 1]);
+        bool Down(int i, int j) => r > 1 && i >= 0 && j >= 0 && i + j < n - 1 && (nearV[i + 1, j] || nearV[i + 1, j + 1] || nearV[i, j + 1]);
+        bool HasDown(int i, int j) => i >= 0 && j >= 0 && i + j < n - 1;
+
+        for (int i = 0; i < n; i++)
+            for (int j = 0; i + j < n; j++)
+            {
+                // Up triangle; its neighbours: across (i,j)-(i+1,j) D(i,j-1), across (i+1,j)-(i,j+1) D(i,j), across (i,j+1)-(i,j) D(i-1,j).
+                if (Up(i, j))
+                    AddFine(bucket, detail, P(i, j), P(i + 1, j), P(i, j + 1), h[i, j], h[i + 1, j], h[i, j + 1], r,
+                            HasDown(i, j - 1) && !Down(i, j - 1), HasDown(i, j) && !Down(i, j), HasDown(i - 1, j) && !Down(i - 1, j));
+                else bucket.idx.AddRange([Index(i, j), Index(i + 1, j), Index(i, j + 1)]);
+                if (i + j + 1 >= n) continue;
+                // Down triangle (i+1,j),(i+1,j+1),(i,j+1); neighbours: U(i+1,j), U(i,j+1), U(i,j).
+                if (Down(i, j))
+                    AddFine(bucket, detail, P(i + 1, j), P(i + 1, j + 1), P(i, j + 1), h[i + 1, j], h[i + 1, j + 1], h[i, j + 1], r,
+                            !Up(i + 1, j), !Up(i, j + 1), !Up(i, j));
+                else bucket.idx.AddRange([Index(i + 1, j), Index(i + 1, j + 1), Index(i, j + 1)]);
+            }
+    }
+
+    /// <summary>A small triangle (A, B, C) cut r x r, heights from the detail; an edge next to an uncut
+    /// triangle (snapAB, snapBC, snapCA) keeps that triangle's straight line.</summary>
+    private static void AddFine((List<VertexPositionColorTexture> v, List<int> idx) bucket, TerrainDetail detail,
+                                Vector2 A, Vector2 B, Vector2 C, float hA, float hB, float hC, int r,
+                                bool snapAB, bool snapBC, bool snapCA)
+    {
+        int start = bucket.v.Count;
+        for (int u = 0; u <= r; u++)
+            for (int w = 0; u + w <= r; w++)
+            {
+                var p = A + (B - A) * (u / (float)r) + (C - A) * (w / (float)r);
+                float y;
+                if (u == 0 && w == 0) y = hA;
+                else if (u == r) y = hB;
+                else if (w == r) y = hC;
+                else if (w == 0 && snapAB) y = MathHelper.Lerp(hA, hB, u / (float)r);
+                else if (u == 0 && snapCA) y = MathHelper.Lerp(hA, hC, w / (float)r);
+                else if (u + w == r && snapBC) y = MathHelper.Lerp(hB, hC, w / (float)r);
+                else y = detail.Floor(p);
+                bucket.v.Add(FloorVertex(p, y));
+            }
+        int I(int u, int w) => start + u * (r + 1) - u * (u - 1) / 2 + w;
+        for (int u = 0; u < r; u++)
+            for (int w = 0; u + w < r; w++)
+            {
+                bucket.idx.AddRange([I(u, w), I(u + 1, w), I(u, w + 1)]);
+                if (u + w + 1 < r) bucket.idx.AddRange([I(u + 1, w), I(u + 1, w + 1), I(u, w + 1)]);
+            }
     }
 
     public void Draw(GraphicsDevice gd, BasicEffect effect)

@@ -58,6 +58,11 @@ public sealed class WorldPaths : IDisposable
             }
         }
 
+        // A valley's own trails (the Tsawmāh down from the mountains, the Shonimōfu along the stream),
+        // worn into its ground along their centre lines.
+        foreach (var trail in mesh.Valleys.SelectMany(v => v.Trails))
+            AddTrail(mesh, heights, trail, verts, idx);
+
         if (verts.Count == 0) return;
 
         _triCount = idx.Count / 3;
@@ -115,6 +120,48 @@ public sealed class WorldPaths : IDisposable
 
         var col = Color.White;
         MeshBuilder.AddQuad(verts, idx, p0, p1, p2, p3, col);
+    }
+
+    private const float TrailHalfWidth = 1.5f;
+    private const float TrailStep      = 1.5f;
+
+    /// <summary>A ribbon along <paramref name="trail"/>, sampled every <see cref="TrailStep"/>, that
+    /// follows the ground (valley ground where there is detail).</summary>
+    private static void AddTrail(NavMesh mesh, float[] heights, Trail trail,
+        List<VertexPositionColorTexture> verts, List<int> idx)
+    {
+        var detail = TerrainDetail.For(heights);
+        var pts = trail.Points.Select(p => (Vector2)p).ToList();
+        int prev = -1;
+        for (int i = 0; i + 1 < pts.Count; i++)
+        {
+            Vector2 a = pts[i], b = pts[i + 1];
+            float len = Vector2.Distance(a, b);
+            if (len < 0.01f) continue;
+            var dir = (b - a) / len;
+            int steps = Math.Max(1, (int)MathF.Ceiling(len / TrailStep));
+            for (int k = (i == 0 ? 0 : 1); k <= steps; k++)
+            {
+                var side = new Vector2(-dir.Y, dir.X);
+                if (k == steps && i + 2 < pts.Count)
+                {
+                    var next = Vector2.Normalize(pts[i + 2] - b);
+                    var avg = side + new Vector2(-next.Y, next.X);
+                    if (avg.LengthSquared() > 1e-4f) side = Vector2.Normalize(avg);
+                }
+                var c = Vector2.Lerp(a, b, k / (float)steps);
+                int row = verts.Count;
+                foreach (var p in new[] { c + side * TrailHalfWidth, c - side * TrailHalfWidth })
+                {
+                    int fi = mesh.FindFaceIndex(p);
+                    float y = detail is not null && (fi < 0 || detail.Covers(fi)) ? detail.Height(p)
+                            : TerrainHeights.GetHeight(heights, mesh, fi, p.X, p.Y);
+                    verts.Add(new VertexPositionColorTexture(new Vector3(p.X, y + YOffset + 0.02f, p.Y), Color.White, p / 3f));
+                }
+                if (prev >= 0) idx.AddRange([prev, row, row + 1, prev, row + 1, prev + 1]);
+                prev = row;
+            }
+        }
     }
 
     private static Vector3 ToWorld(NavMesh mesh, float[] heights, int fallbackFace, Vector2 xz)

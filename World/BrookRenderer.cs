@@ -4,22 +4,27 @@ using Microsoft.Xna.Framework.Graphics;
 namespace Myria.Mono.World;
 
 /// <summary>
-/// Draws the brooks (world.json "streams") of valley towns: a channel cut into the ground between
-/// the banks, water that slowly flows, and the bridges over them. The navmesh has no faces over the
-/// water (only the bridge face crosses it), so this is all that is there.
+/// Draws the water of a valley (world.json "streams" and "lakes") and what stands by it: the stream's
+/// flowing water all the way down to the lake, a channel cut into the ground where there is no floor
+/// over it (in a village, where it is crossed only at the bridge, and down the mountainside), the
+/// lake's surface, the bridges, and the village's fences and woodpiles. Where there is floor, the
+/// floor itself has the stream's bed in it (TerrainDetail), so it can be waded.
 /// </summary>
 public sealed class BrookRenderer
 {
-    private const float Sample = 1f;            // channel cross-sections every metre
+    private const float Sample = 1f;            // cross-sections every metre
     private const float WaterDrop = 0.45f;      // water surface below the lower bank
     private const float BedDrop = 1.05f;        // bed below the water surface
-    private const float Overlap = 0.6f;         // the channel reaches under the floor past the bank
+    private const float Overlap = 1.6f;         // the channel reaches under the ground past the bank
 
     private VertexPositionColorTexture[] _channel = [];
     private int[] _channelIdx = [];
     private VertexPositionColorTexture[] _water = [];
     private Vector2[] _waterUv = [];
     private int[] _waterIdx = [];
+    private VertexPositionColorTexture[] _lake = [];
+    private Vector2[] _lakeUv = [];
+    private int[] _lakeIdx = [];
     private static readonly RasterizerState NoCull = new() { CullMode = CullMode.None };
 
     public void Build(NavMesh mesh, float[] heights)
@@ -31,52 +36,135 @@ public sealed class BrookRenderer
         var wv = new List<VertexPositionColorTexture>();
         var wi = new List<int>();
         var uv = new List<Vector2>();
+        var waterCol = new Color(215, 230, 245, 185);
 
         foreach (var brook in mesh.Brooks)
         {
             if (brook.Points.Count < 2) continue;
             float half = brook.Width / 2f;
             var samples = Resample(brook.Points.Select(p => (Vector2)p).ToList());
-            // Cross-section, from the left (north) side to the right: (offset, depth below surface or NaN for ground).
+            // Cross-section, from the left side to the right: offsets from the centre line.
             float[] offs = [half + Overlap, half, half * 0.55f, 0f, -half * 0.55f, -half, -(half + Overlap)];
             float flowed = 0f;
+            int prevRow = -1, prevWater = -1;
             for (int s = 0; s < samples.Count; s++)
             {
                 var (c, left) = samples[s];
                 if (s > 0) flowed += Vector2.Distance(c, samples[s - 1].C);
+                if (detail.Lakes.Any(l => l.Contains(c))) { prevRow = prevWater = -1; continue; }   // into the lake
                 float bankL = detail.Height(c + left * half), bankR = detail.Height(c - left * half);
                 float water = MathF.Min(bankL, bankR) - WaterDrop;
-                int row = cv.Count;
-                for (int k = 0; k < offs.Length; k++)
+
+                // A channel only where no floor lies over the water.
+                if (!detail.Covers(mesh.FindFaceIndex(c)))
                 {
-                    var p = c + left * offs[k];
-                    bool ground = MathF.Abs(offs[k]) >= half - 0.01f;
-                    float h = ground ? detail.Height(p) - 0.04f
-                            : water - (offs[k] == 0f ? BedDrop : BedDrop * 0.7f);
-                    var col = ground ? new Color(104, 84, 60) : offs[k] == 0f ? new Color(74, 70, 62) : new Color(88, 76, 62);
-                    cv.Add(new VertexPositionColorTexture(new Vector3(p.X, h, p.Y), col, new Vector2(offs[k] / 1.25f, flowed / 1.25f)));
+                    int row = cv.Count;
+                    for (int k = 0; k < offs.Length; k++)
+                    {
+                        var p = c + left * offs[k];
+                        bool ground = MathF.Abs(offs[k]) >= half - 0.01f;
+                        float h = ground ? detail.Height(p) - 0.06f
+                                : water - (offs[k] == 0f ? BedDrop : BedDrop * 0.7f);
+                        var col = ground ? new Color(104, 84, 60) : offs[k] == 0f ? new Color(74, 70, 62) : new Color(88, 76, 62);
+                        cv.Add(new VertexPositionColorTexture(new Vector3(p.X, h, p.Y), col, new Vector2(offs[k] / 1.25f, flowed / 1.25f)));
+                    }
+                    if (prevRow >= 0)
+                        for (int k = 0; k + 1 < offs.Length; k++)
+                            ci.AddRange([prevRow + k, row + k, row + k + 1, prevRow + k, row + k + 1, prevRow + k + 1]);
+                    prevRow = row;
                 }
-                if (s > 0)
-                {
-                    int prev = row - offs.Length;
-                    for (int k = 0; k + 1 < offs.Length; k++)
-                        ci.AddRange([prev + k, row + k, row + k + 1, prev + k, row + k + 1, prev + k + 1]);
-                }
+                else prevRow = -1;
 
                 // Water: a strip at the surface, as wide as the banks (its edges tuck into them).
                 int w0 = wv.Count;
-                var waterCol = new Color(215, 230, 245, 185);
                 wv.Add(new VertexPositionColorTexture(new Vector3((c + left * half).X, water, (c + left * half).Y), waterCol, Vector2.Zero));
                 wv.Add(new VertexPositionColorTexture(new Vector3((c - left * half).X, water, (c - left * half).Y), waterCol, Vector2.Zero));
                 uv.Add(new Vector2(0f, flowed / 3f));
                 uv.Add(new Vector2(brook.Width / 3f, flowed / 3f));
-                if (s > 0) wi.AddRange([w0 - 2, w0, w0 + 1, w0 - 2, w0 + 1, w0 - 1]);
+                if (prevWater >= 0) wi.AddRange([prevWater, w0, w0 + 1, prevWater, w0 + 1, prevWater + 1]);
+                prevWater = w0;
             }
 
             foreach (var bridge in brook.Bridges) AddBridge(cv, ci, detail, bridge, brook.Width);
         }
+
+        // Lakes: a still surface over the lake bed (the bed is the terrain's).
+        var lv = new List<VertexPositionColorTexture>();
+        var li = new List<int>();
+        var luv = new List<Vector2>();
+        foreach (var lake in mesh.Lakes)
+        {
+            var ring = lake.Ring.Select(p => (Vector2)p).ToList();
+            var mid = ring.Aggregate(Vector2.Zero, (a, p) => a + p) / ring.Count;
+            int m0 = lv.Count;
+            var col = new Color(200, 220, 240, 215);
+            lv.Add(new VertexPositionColorTexture(new Vector3(mid.X, lake.Level, mid.Y), col, Vector2.Zero));
+            luv.Add(mid / 6f);
+            foreach (var p in ring)
+            {
+                var q = mid + (p - mid) * 1.04f;   // a little under the shore
+                lv.Add(new VertexPositionColorTexture(new Vector3(q.X, lake.Level, q.Y), col, Vector2.Zero));
+                luv.Add(q / 6f);
+            }
+            for (int k = 0; k < ring.Count; k++) li.AddRange([m0, m0 + 1 + k, m0 + 1 + (k + 1) % ring.Count]);
+        }
+
+        AddFences(cv, ci, detail, RoyasValley.Fences(mesh));
+        AddWoodpiles(cv, ci, detail, RoyasValley.Woodpiles(mesh));
+
         _channel = cv.ToArray(); _channelIdx = ci.ToArray();
         _water = wv.ToArray(); _waterIdx = wi.ToArray(); _waterUv = uv.ToArray();
+        _lake = lv.ToArray(); _lakeIdx = li.ToArray(); _lakeUv = luv.ToArray();
+    }
+
+    /// <summary>Post-and-rail fences round garden patches and the goat pen, with a gap for a gate.</summary>
+    private static void AddFences(List<VertexPositionColorTexture> v, List<int> i, TerrainDetail detail, IReadOnlyList<(Vector2 Center, Vector2 Half)> fences)
+    {
+        var wood = new Color(118, 88, 56);
+        foreach (var (c, h) in fences)
+        {
+            Vector2[] corners = [c + new Vector2(-h.X, -h.Y), c + new Vector2(h.X, -h.Y), c + new Vector2(h.X, h.Y), c + new Vector2(-h.X, h.Y)];
+            for (int e = 0; e < 4; e++)
+            {
+                Vector2 a = corners[e], b = corners[(e + 1) % 4];
+                float len = Vector2.Distance(a, b);
+                var along = (b - a) / len;
+                var across = new Vector2(along.Y, -along.X);
+                int posts = Math.Max(2, (int)MathF.Round(len / 1.6f));
+                for (int k = 0; k <= posts; k++)
+                {
+                    if (e == 0 && (k == posts / 2)) continue;   // the gate
+                    var p = Vector2.Lerp(a, b, k / (float)posts);
+                    float g = detail.Height(p);
+                    Box(v, i, p, g + 0.5f, across, along, 0.07f, 0.55f, 0.07f, wood);
+                    if (k == posts) break;
+                    if (e == 0 && (k == posts / 2 - 1)) continue;
+                    var q = Vector2.Lerp(a, b, (k + 1) / (float)posts);
+                    var m = (p + q) / 2f;
+                    float gm = (g + detail.Height(q)) / 2f;
+                    foreach (float y in new[] { 0.45f, 0.85f })
+                        Box(v, i, m, gm + y, across, along, 0.04f, 0.035f, len / posts / 2f, wood);
+                }
+            }
+        }
+    }
+
+    /// <summary>Firewood stacked high: a row of short log ends, three rows up.</summary>
+    private static void AddWoodpiles(List<VertexPositionColorTexture> v, List<int> i, TerrainDetail detail, IReadOnlyList<(Vector2 Spot, bool AlongX)> piles)
+    {
+        var a = new Color(126, 92, 58); var b = new Color(104, 76, 46);
+        foreach (var (spot, alongX) in piles)
+        {
+            var along = alongX ? Vector2.UnitX : Vector2.UnitY;
+            var across = new Vector2(along.Y, -along.X);
+            float g = detail.Height(spot);
+            for (int row = 0; row < 4; row++)
+                for (int k = 0; k < 7; k++)
+                {
+                    var p = spot + along * ((k - 3f) * 0.42f + (row % 2) * 0.21f);
+                    Box(v, i, p, g + 0.2f + row * 0.38f, across, along, 0.45f, 0.18f, 0.19f, (k + row) % 2 == 0 ? a : b);
+                }
+        }
     }
 
     /// <summary>The centre line every <see cref="Sample"/> metres, with the left normal (mitred at corners).</summary>
@@ -112,7 +200,7 @@ public sealed class BrookRenderer
         var across = new Vector2(along.Y, -along.X);
         float half = brookWidth / 2f;
         float length = brookWidth + 3.6f, width = bridge.Width + 0.6f;
-        float deck = MathF.Max(detail.Height(at - along * (half + 1f)), detail.Height(at + along * (half + 1f))) + 0.06f;
+        float deck = detail.Deck(bridge);   // where TerrainHeights puts a player on it
         var plankA = new Color(132, 96, 58); var plankB = new Color(116, 84, 50);
         var dark = new Color(84, 60, 36);
 
@@ -159,7 +247,7 @@ public sealed class BrookRenderer
     /// <summary>Channel and bridges (opaque), then the water over them, flowing with <paramref name="time"/>.</summary>
     public void Draw(GraphicsDevice gd, BasicEffect effect, float time)
     {
-        if (_channelIdx.Length == 0) return;
+        if (_channelIdx.Length == 0 && _lakeIdx.Length == 0) return;
         var prevRaster = gd.RasterizerState;
         var prevBlend = gd.BlendState;
         var prevDepth = gd.DepthStencilState;
@@ -167,11 +255,12 @@ public sealed class BrookRenderer
         effect.World = Matrix.Identity;
         effect.TextureEnabled = true;
         effect.Texture = ProceduralTextures.Detail;
-        foreach (var pass in effect.CurrentTechnique.Passes)
-        {
-            pass.Apply();
-            gd.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _channel, 0, _channel.Length, _channelIdx, 0, _channelIdx.Length / 3);
-        }
+        if (_channelIdx.Length > 0)
+            foreach (var pass in effect.CurrentTechnique.Passes)
+            {
+                pass.Apply();
+                gd.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _channel, 0, _channel.Length, _channelIdx, 0, _channelIdx.Length / 3);
+            }
 
         if (_waterIdx.Length > 0)
         {
@@ -184,6 +273,19 @@ public sealed class BrookRenderer
             {
                 pass.Apply();
                 gd.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _water, 0, _water.Length, _waterIdx, 0, _waterIdx.Length / 3);
+            }
+        }
+        if (_lakeIdx.Length > 0)
+        {
+            var drift = new Vector2(MathF.Sin(time * 0.05f), time * 0.02f);
+            for (int k = 0; k < _lake.Length; k++) _lake[k].TextureCoordinate = _lakeUv[k] + drift;
+            gd.BlendState = BlendState.NonPremultiplied;
+            gd.DepthStencilState = DepthStencilState.DepthRead;
+            effect.Texture = ProceduralTextures.TerrainTile("water");
+            foreach (var pass in effect.CurrentTechnique.Passes)
+            {
+                pass.Apply();
+                gd.DrawUserIndexedPrimitives(PrimitiveType.TriangleList, _lake, 0, _lake.Length, _lakeIdx, 0, _lakeIdx.Length / 3);
             }
         }
         gd.RasterizerState = prevRaster;

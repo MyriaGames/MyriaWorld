@@ -11,46 +11,20 @@ namespace Myria.Mono.World;
 /// </summary>
 public static class WorldDecorationSpawner
 {
-    // Waypoints: one shrine per city center (keyed by roomId)
-    private static readonly (int roomId, string name)[] WaypointDefs =
-    [
-        ( 1, "Royas"),
-        ( 9, "Hydea"),
-        (27, "Gerlyas"),
-        (61, "Xarra"),
-    ];
-
     public static (IReadOnlyList<WorldBuilding> buildings, IReadOnlyList<WorldWaypoint> waypoints) Build(
         NavMesh navMesh, float[] heights)
     {
         var buildings = new List<WorldBuilding>();
         var waypoints = new List<WorldWaypoint>();
 
-        for (int fi = 0; fi < navMesh.Faces.Length; fi++)
+        // One shrine per town (the centre of its first face), the same list the realm uses.
+        foreach (var w in Myria.Mono.Lib.Navigation.Waypoints.Build(navMesh))
         {
-            if (Myria.Mono.Lib.Navigation.GuildPlots.IsInterior(navMesh.Faces[fi])) continue;   // interiors get walls instead
-            PlaceWaypointIfNeeded(navMesh, fi, heights, waypoints);
+            int fi = navMesh.FindFaceIndex(w.Position);
+            float y = fi >= 0 ? TerrainHeights.GetHeight(heights, navMesh, fi, w.Position.X, w.Position.Y) : 0f;
+            waypoints.Add(new WorldWaypoint(w.Name, w.RoomId, new Vector3(w.Position.X, y, w.Position.Y)));
         }
         buildings.AddRange(RoyasValley.Buildings(navMesh));   // Royas' houses along its path
         return (buildings, waypoints);
-    }
-
-    // Shrine geometry lives in WorldWaypoint.MeshVerts — just register the waypoint here
-    private static void PlaceWaypointIfNeeded(NavMesh navMesh, int fi, float[] heights, List<WorldWaypoint> waypoints)
-    {
-        var face = navMesh.Faces[fi];
-        if (!face.RoomId.HasValue) return;
-
-        var def = Array.Find(WaypointDefs, d => d.roomId == face.RoomId.Value);
-        if (def == default) return;
-
-        float cx = 0f, cz = 0f;
-        foreach (int vi in face.VertexIndices)
-        { cx += navMesh.Vertices[vi].X; cz += navMesh.Vertices[vi].Y; }
-        cx /= face.VertexIndices.Length;
-        cz /= face.VertexIndices.Length;
-
-        float cy = TerrainHeights.GetHeight(heights, navMesh, fi, cx, cz);
-        waypoints.Add(new WorldWaypoint(def.name, def.roomId, new Vector3(cx, cy, cz)));
     }
 }

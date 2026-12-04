@@ -6,12 +6,10 @@ using Xunit;
 namespace Myria.Mono.Tests;
 
 /// <summary>Town walls (world.json "walls"): solid everywhere except at the gates, for players
-/// (Movement, so the realm and the client's prediction alike) and for monsters.</summary>
+/// (Movement, so the realm and the client's prediction alike) and for monsters. No town has one at
+/// the moment (Royas lost its own); the rules stay for walled towns to come.</summary>
 public class TownWallsTests
 {
-    private static readonly NavMesh Mesh = WorldData.LoadNavMesh();
-    private static Wall Royas => Mesh.Walls.Walls.Single(w => w.Name == "Royas");
-
     // A square wall 0..20 with one 6-wide gate in the middle of its bottom edge (z = 0).
     private static readonly WallSet Square = new([new Wall("t",
         [new(0, 0), new(20, 0), new(20, 20), new(0, 20)], [(0, 0.5f, 6f, "gate")], thickness: 1f, towerSize: 2f)]);
@@ -56,73 +54,10 @@ public class TownWallsTests
     }
 
     [Fact]
-    public void Royas_HasAWall_WithAGateNorthAndSouth()
-    {
-        Assert.Equal(2, Royas.Gates.Count);
-        Assert.Contains(Royas.Gates, g => g.Name.Contains("North"));
-        Assert.Contains(Royas.Gates, g => g.Name.Contains("South"));
-        var center = new Vector2(-11, -16);
-        var north = Royas.Gates.Single(g => g.Name.Contains("North")).Center;
-        var south = Royas.Gates.Single(g => g.Name.Contains("South")).Center;
-        Assert.True(north.Y > center.Y && south.Y < center.Y);
-    }
-
-    /// <summary>Walks from <paramref name="from"/> straight to <paramref name="to"/> with the real
-    /// movement rule; true if it arrives.</summary>
-    private static bool Walk(Vector2 from, Vector2 to)
-    {
-        var pos = from;
-        int face = Mesh.FindFaceIndex(pos);
-        Assert.True(face >= 0, $"start {from} is off the map");
-        for (int i = 0; i < 2000 && Vector2.Distance(pos, to) > 0.5f; i++)
-        {
-            var step = Movement.Step(Mesh, _ => null, (_, _) => true, null!, pos, face, Vector2.Normalize(to - pos), 0.05f);
-            if (!step.Moved) return false;
-            (pos, face) = (step.Position, step.Face);
-        }
-        return Vector2.Distance(pos, to) <= 0.5f;
-    }
-
-    [Theory]
-    [InlineData("North")]
-    [InlineData("South")]
-    public void Royas_IsEnteredThroughItsGates_NotOverTheWall(string which)
-    {
-        var gate = Royas.Gates.Single(g => g.Name.Contains(which));
-        var inward = Vector2.Normalize(new Vector2(-11, -16) - gate.Center);
-        var outside = gate.Center - inward * 8f;
-        var inside  = gate.Center + inward * 8f;
-        Assert.True(Walk(outside, inside), $"through the {which} gate");
-        Assert.True(Walk(inside, outside), $"out of the {which} gate");
-
-        // The same walk 20 units along the wall hits the wall.
-        var off = gate.Along * 20f;
-        Assert.False(Walk(outside + off, inside + off), $"over the {which} wall");
-    }
-
-    [Fact]
-    public void NothingInRoyas_StandsInsideTheWall()
-    {
-        foreach (var f in Mesh.Faces)
-        {
-            foreach (var n in f.NpcPlacements)
-                Assert.False(Mesh.Walls.IsInside(new(n.X, n.Z)), $"NPC {n.Id}");
-            foreach (var g in f.GatherNodes)
-                Assert.False(Mesh.Walls.IsInside(new(g.X, g.Z)), $"gather node {g.Label}");
-        }
-        // The shrine at the city centre (respawns and waypoint arrivals land beside it).
-        var roy = Mesh.Faces.Select((f, i) => (f, i)).Single(x => x.f.RoomId == 1);
-        var c = roy.f.VertexIndices.Aggregate(Vector2.Zero, (s, v) => s + Mesh.Vertices[v]) / roy.f.VertexIndices.Length;
-        Assert.True(Mesh.Walls.DistanceTo(c) > 10f);
-    }
-
-    [Fact]
     public void AMonster_CannotChaseThroughTheWall()
-    {
-        // Royas' own faces have no monsters; check the rule SimMonster uses on the real wall.
-        var wallPoint = Royas.Segments.OrderByDescending(s => Vector2.Distance(s.A, s.B)).First();
-        var mid = (wallPoint.A + wallPoint.B) / 2f;
-        var across = Vector2.Normalize(new Vector2(-(wallPoint.B - wallPoint.A).Y, (wallPoint.B - wallPoint.A).X));
-        Assert.True(Mesh.Walls.Blocks(mid - across * 2f, mid + across * 2f));
-    }
+        => Assert.True(Square.Blocks(new(10, 18f), new(10, 22f)));   // the rule SimMonster uses
+
+    [Fact]
+    public void Royas_HasNoWall()
+        => Assert.DoesNotContain(WorldData.LoadNavMesh().Walls.Walls, w => w.Name == "Royas");   // a ten-person village (Hāiyōfu.md)
 }

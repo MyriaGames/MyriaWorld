@@ -123,6 +123,7 @@ public sealed class SceneryPlacer
                 if (mesh.FindFaceIndex(new System.Numerics.Vector2(p.X, p.Y)) != fi) continue;
                 if (placed.Any(q => Vector2.DistanceSquared(p, q) < (width + 4f) * (width + 4f))) continue;
                 if (mesh.Walls.DistanceTo(new System.Numerics.Vector2(p.X, p.Y)) < width * 0.75f + 3f) continue;   // clear of town walls
+                if (mesh.Brooks.Any(br => br.DistanceTo(new System.Numerics.Vector2(p.X, p.Y)) < br.Width / 2f + width * 0.75f + 2f)) continue;   // and of streams
                 var model = _lib.Scenery(k.Models[rng.Next(k.Models.Count)]);
                 if (model is null) continue;
                 var away = p - c;

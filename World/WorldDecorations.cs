@@ -73,8 +73,11 @@ public sealed class WorldDecorations : IDisposable
     {
         if (_mesh == null) { y = 0f; return true; }
         int fi = _mesh.FindFaceIndex(new Vector2(x, z));
-        // Walled towns are dressed by their own layout (the old zone props predate them).
-        if (!_townDressing && _mesh.Walls.Walls.Any(w => w.Encloses(new Vector2(x, z)))) { y = 0f; return false; }
+        var detail = TerrainDetail.For(_heights);
+        // A valley is dressed by its own layout (the old zone props predate it), on its ground and
+        // on the mountains round it.
+        if (_townDressing && detail is not null) { y = detail.Height(new Vector2(x, z)); return true; }
+        if (detail?.Covers(fi) == true) { y = 0f; return false; }
         if (fi < 0) { y = 0f; return false; }
         y = TerrainHeights.GetHeight(_heights, _mesh, fi, x, z);
         return true;
@@ -101,19 +104,36 @@ public sealed class WorldDecorations : IDisposable
 
     // ── Zone builders ─────────────────────────────────────────────────────────
 
-    // Royas, the valley village: trees on its slopes, rocks and bushes by the brook.
+    // Royas' valley: trees along the stream, on the meadows and the mountains, rocks by the water,
+    // cairns along the trail.
     private static void BuildRoyasValley(List<VertexPositionColorTexture> v, List<int> i)
     {
         if (_mesh == null) return;
         _townDressing = true;
-        foreach (var (kind, spot, size) in RoyasValley.Dressing(_mesh))
+        foreach (var (kind, spot, size) in RoyasValley.Dressing(_mesh, TerrainDetail.For(_heights)))
         {
             var pos = new Vector3(spot.X, 0f, spot.Y);
             if (kind == "tree") AddTree(v, i, pos, 2.4f * size);
             else if (kind == "rock") AddRock(v, i, pos, size);
+            else if (kind == "cairn") AddCairn(v, i, pos);
             else if (TryGroundY(spot.X, spot.Y, out float gy)) _scenery?.Place(kind, new Vector3(spot.X, gy, spot.Y), size);
         }
         _townDressing = false;
+    }
+
+    /// <summary>A cairn: three stones stacked, smaller toward the top.</summary>
+    private static void AddCairn(List<VertexPositionColorTexture> v, List<int> i, Vector3 pos)
+    {
+        if (!TryGroundY(pos.X, pos.Z, out float gy)) return;
+        float y = gy;
+        foreach (float size in new[] { 0.75f, 0.55f, 0.38f })
+        {
+            var at = new Vector3(pos.X, y, pos.Z);
+            if (_scenery?.Place("rock", at, size) != true)
+                MeshBuilder.AddBox(v, i, at + new Vector3(-0.5f * size, 0f, -0.45f * size), at + new Vector3(0.5f * size, 0.6f * size, 0.45f * size),
+                    new Color(112, 106, 100), new Color(76, 72, 68));
+            y += 0.55f * size;
+        }
     }
 
     // Zone 1 – Forest Edge (grass, X[-60,60] Z[-180,-60])
@@ -213,7 +233,8 @@ public sealed class WorldDecorations : IDisposable
     {
         if (!TryGroundY(pos.X, pos.Z, out float gy)) return;
         pos = new Vector3(pos.X, gy, pos.Z);
-        if (_scenery?.Place("tree", pos, trunkH / 2.4f) == true) return;
+        // Off the faces (a valley's mountains) the slope is too steep for the bushes around it.
+        if (_scenery?.Place("tree", pos, trunkH / 2.4f, extras: _mesh!.FindFaceIndex(new Vector2(pos.X, pos.Z)) >= 0) == true) return;
 
         // Trunk
         MeshBuilder.AddBox(v, i,

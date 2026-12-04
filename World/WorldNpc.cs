@@ -67,6 +67,7 @@ public sealed class WorldNpc
     public static List<WorldNpc> SpawnAll(NavMesh mesh, IReadOnlyList<WorldBuilding> buildings, float[] heights)
     {
         var result = new List<WorldNpc>();
+        var spawned = new HashSet<int>();   // a room of several faces (Royas) gets its NPCs once
 
         for (int fi = 0; fi < mesh.Faces.Length; fi++)
         {
@@ -75,6 +76,7 @@ public sealed class WorldNpc
 
             var room = WorldDataService.GetRoom(face.RoomId.Value);
             if (room == null || room.NpcRefs.Count == 0) continue;
+            if (!spawned.Add(face.RoomId.Value)) continue;
 
             Vector3  centroid = FaceCentroid(mesh, fi);
             Vector3[] offsets = SpacingOffsets(room.NpcRefs.Count);
@@ -86,7 +88,9 @@ public sealed class WorldNpc
                 var    dialogue = BuildDialogue(npc, face.RoomName ?? "");
 
                 // NPCs with a building stand at the building center (player walks in)
-                var    bldg = buildings.FirstOrDefault(b => b.NpcId == npc.Id);
+                // (only a building in this room: other towns' NPCs share ids like healer_default)
+                var    bldg = buildings.FirstOrDefault(b => b.NpcId == npc.Id
+                                && mesh.FaceAt(new Vector2(b.CenterX, b.CenterZ))?.RoomId == face.RoomId);
                 Vector3 pos = bldg != null
                     ? new Vector3(bldg.CenterX, 0f, bldg.CenterZ)
                     : centroid + offsets[ni];
