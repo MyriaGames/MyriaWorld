@@ -226,7 +226,7 @@ public sealed class BrookRenderer
     }
 
     /// <summary>A box centred at (xz, y), turned to the given axes, with half sizes (across, up, along).</summary>
-    private static void Box(List<VertexPositionColorTexture> v, List<int> i, Vector2 xz, float y, Vector2 across, Vector2 along,
+    internal static void Box(List<VertexPositionColorTexture> v, List<int> i, Vector2 xz, float y, Vector2 across, Vector2 along,
                             float hx, float hy, float hz, Color col)
     {
         Vector3 C(float sx, float sy, float sz)

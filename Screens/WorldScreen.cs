@@ -35,6 +35,7 @@ public partial class WorldScreen : Screen
     private WorldDecorations  _decorations  = null!;
     private WorldPaths        _paths        = null!;
     private readonly BrookRenderer _brooks = new();
+    private readonly TerraceRenderer _terraces = new();
 
     // Character mesh
     private VertexPositionColorTexture[] _playerVerts = null!;
@@ -281,7 +282,16 @@ public partial class WorldScreen : Screen
 
     // ── Input ─────────────────────────────────────────────────────────────────
     private MouseState _prevMouse;
-    private Point      _lastMousePos;
+    private Point      _lastMousePos;   // while looking around: where the cursor stays
+    private bool       _mouseLook;      // right button held on the world: looking around
+
+    /// <summary>Stops looking around: the cursor shows again where it was pressed.</summary>
+    private void EndMouseLook()
+    {
+        if (!_mouseLook) return;
+        _mouseLook = false;
+        Game1.Instance.IsMouseVisible = true;
+    }
 
     // Floating text entries (combat numbers, status messages, loot)
     /// <summary>A rising text: a message on screen (X, StartY), or a combat number over someone in
@@ -340,6 +350,7 @@ public partial class WorldScreen : Screen
         _decorations = new WorldDecorations();
         _decorations.Build(gd, _navMesh, _heights, _scenery);
         _brooks.Build(_navMesh, _heights);
+        _terraces.Build(_navMesh, _heights);
         _paths = new WorldPaths();
         _paths.Build(gd, _navMesh, _heights);
         (_buildings, _waypoints) = WorldDecorationSpawner.Build(_navMesh, _heights);
@@ -466,6 +477,7 @@ public partial class WorldScreen : Screen
         // a crash is replacing this screen with ErrorScreen: the crashed frame may have left the
         // character half-updated, and the last good save is the safer copy.
         if (!Game1.Instance.IsInCrashState) SaveGame();
+        _mouseLook = false;
         Game1.Instance.IsMouseVisible = true;
     }
 
@@ -559,6 +571,9 @@ public partial class WorldScreen : Screen
         float dt = (float)gt.ElapsedGameTime.TotalSeconds;
         var   kb = Keyboard.GetState();
         var   ms = Mouse.GetState();
+        // Looking around ends with the right button or the window's focus, whatever this frame does
+        // (a window opening returns before the camera code below).
+        if (_mouseLook && (ms.RightButton != ButtonState.Pressed || !Game1.Instance.IsActive)) EndMouseLook();
 
         _runner.Pump(); // deliver results of actions that completed since last frame (online only)
         if (_itemCooldown > 0f) _itemCooldown = Math.Max(0f, _itemCooldown - dt);
@@ -823,15 +838,28 @@ public partial class WorldScreen : Screen
 
         // ── Mouse ──────────────────────────────────────────────────────────────
 
-        // Right-click drag on non-UI → rotate camera
-        if (ms.RightButton == ButtonState.Pressed && !IsOverUI(ms.X, ms.Y))
+        // Right-click held on the world (not UI) → look around: the cursor hides and stays where it
+        // was pressed (put back there every frame), so it never runs into the screen's edge or out
+        // of the window; the camera turns by how far the mouse moved.
+        bool rightDown = ms.RightButton == ButtonState.Pressed;
+        if (rightDown && !_mouseLook && _prevMouse.RightButton == ButtonState.Released && !IsOverUI(ms.X, ms.Y)
+            && Game1.Instance.IsActive)
+        {
+            _mouseLook = true;
+            _lastMousePos = new Point(ms.X, ms.Y);
+            Game1.Instance.IsMouseVisible = false;
+        }
+        if (_mouseLook && (!rightDown || !Game1.Instance.IsActive))
+            EndMouseLook();
+        if (_mouseLook)
         {
             int dx = ms.X - _lastMousePos.X;
             int dy = ms.Y - _lastMousePos.Y;
             _camYaw   += dx * MouseSens;
             _camPitch  = MathHelper.Clamp(_camPitch + dy * MouseSens, -1.35f, 0.1f);
+            if (dx != 0 || dy != 0) Mouse.SetPosition(_lastMousePos.X, _lastMousePos.Y);
         }
-        _lastMousePos = new Point(ms.X, ms.Y);
+        else _lastMousePos = new Point(ms.X, ms.Y);
 
         // Mouse wheel on the world (not UI) → zoom in or out.
         int wheel = ms.ScrollWheelValue - _prevMouse.ScrollWheelValue;

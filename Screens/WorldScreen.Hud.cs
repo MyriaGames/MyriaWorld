@@ -72,7 +72,7 @@ public partial class WorldScreen
         _minimapRenderer.Draw(sb, mapX, mapY, _pos, _worldNpcs);
 
         // Clock under the minimap: time of day (the realm's online), night, and the weather.
-        string weather = WeatherName(_weather.Current);
+        string weather = Sheltered ? "" : WeatherName(_weather.Current);   // no weather indoors or underground
         string timeStr = (_dayNight.IsNight ? L("mono.world.night_tag") + " " : "")
                        + _dayNight.FormatTime()
                        + (weather.Length > 0 ? $"  {weather}" : "");

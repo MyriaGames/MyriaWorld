@@ -123,6 +123,8 @@ public sealed class SceneryPlacer
                 if (mesh.FindFaceIndex(new System.Numerics.Vector2(p.X, p.Y)) != fi) continue;
                 if (placed.Any(q => Vector2.DistanceSquared(p, q) < (width + 4f) * (width + 4f))) continue;
                 if (mesh.Walls.DistanceTo(new System.Numerics.Vector2(p.X, p.Y)) < width * 0.75f + 3f) continue;   // clear of town walls
+                if (TerrainDetail.For(heights)?.Stairs.Any(s => Vector2.Distance(p, s.Center + s.IntoLow * (s.Depth / 2f))
+                        < width * 0.75f + s.Depth / 2f + s.Width / 2f + 2f) == true) continue;                       // and of a terrace's stairs
                 if (mesh.Brooks.Any(br => br.DistanceTo(new System.Numerics.Vector2(p.X, p.Y)) < br.Width / 2f + width * 0.75f + 2f)) continue;   // and of streams
                 var model = _lib.Scenery(k.Models[rng.Next(k.Models.Count)]);
                 if (model is null) continue;
@@ -181,6 +183,7 @@ public sealed class SceneryPlacer
             return false;
         foreach (var wall in mesh.Walls.Walls)
         {
+            if (wall.Kind != Wall.TownKind) continue;   // terrace walls are the TerraceRenderer's
             // The piece runs along its X axis; its Z depth is the wall body.
             float scale = wall.Thickness / Math.Max(piece.Size.Z, 0.01f);
             float pieceLen = piece.Size.X * scale;
@@ -211,7 +214,9 @@ public sealed class SceneryPlacer
     private void AddStatic(NavMesh mesh, float[] heights, StaticModel model, Vector2 spot, float scale, float yaw)
     {
         int face = mesh.FindFaceIndex(new System.Numerics.Vector2(spot.X, spot.Y));
-        float y = face >= 0 ? TerrainHeights.GetHeight(heights, mesh, face, spot.X, spot.Y) : NearestHeight(mesh, heights, spot);
+        float y = face >= 0 ? TerrainHeights.GetHeight(heights, mesh, face, spot.X, spot.Y)
+                : TerrainDetail.For(heights) is { } detail ? detail.Height(spot)    // on the mountains beside the way
+                : NearestHeight(mesh, heights, spot);
         var center = new Vector3((model.Min.X + model.Max.X) * 0.5f, model.Min.Y, (model.Min.Z + model.Max.Z) * 0.5f);
         Batch.Add(model, Matrix.CreateTranslation(-center) * Matrix.CreateScale(scale) * Matrix.CreateRotationY(yaw)
                          * Matrix.CreateTranslation(new Vector3(spot.X, y, spot.Y)), Color.White);

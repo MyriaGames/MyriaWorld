@@ -38,7 +38,7 @@ public partial class WorldScreen
 
         // Underground (a cave, a dungeon) the surface and the mountains over it are not drawn, and the
         // dark closes in.
-        bool underground = _currentTerrain is "cave" or "dungeon";
+        bool underground = Underground;
         gd.Clear(underground ? UndergroundDark : _weather.SkyColor);
 
         gd.DepthStencilState = DepthStencilState.Default;
@@ -88,6 +88,7 @@ public partial class WorldScreen
 
         // Brooks: channel, bridges and flowing water (Royas).
         if (!underground) _brooks.Draw(gd, _effect, (float)(Environment.TickCount64 % 1_000_000) / 1000f);
+        if (!underground) _terraces.Draw(gd, _effect);   // terraces, stairs, arches, gates
         gd.RasterizerState = RasterizerState.CullClockwise;
         _effect.TextureEnabled = true;
 
@@ -285,10 +286,10 @@ public partial class WorldScreen
         sb.Begin();
         // Day/night tint over the 3D world, under the HUD
         Color nightTint = _dayNight.GetOverlayColor();
-        if (nightTint.A > 0 && !Indoors)
+        if (nightTint.A > 0 && !Sheltered)
             Gfx.Rect(sb, 0, 0, _sw, _sh, nightTint);
-        // Weather overlay (atmospheric darkening + rain drops)
-        if (!Indoors) _weather.DrawOverlay(sb, _sw, _sh);
+        // Weather overlay (atmospheric darkening + rain drops): none indoors or underground
+        if (!Sheltered) _weather.DrawOverlay(sb, _sw, _sh);
         DrawHud(sb);
         if (_remote != null)
         {

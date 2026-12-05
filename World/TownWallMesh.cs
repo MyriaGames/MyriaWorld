@@ -22,6 +22,7 @@ public static class TownWallMesh
         var idx   = new List<int>();
         foreach (var wall in mesh.Walls.Walls)
         {
+            if (wall.Kind != Wall.TownKind) continue;   // terrace walls are the TerraceRenderer's
             foreach (var s in wall.Segments)
             {
                 var a = new Vector2(s.A.X, s.A.Y);
@@ -48,7 +49,8 @@ public static class TownWallMesh
     private static float Ground(NavMesh mesh, float[] heights, Vector2 p)
     {
         int f = mesh.FindFaceIndex(new System.Numerics.Vector2(p.X, p.Y));
-        return f >= 0 ? TerrainHeights.GetHeight(heights, mesh, f, p.X, p.Y) : 0f;
+        return f >= 0 ? TerrainHeights.GetHeight(heights, mesh, f, p.X, p.Y)
+             : TerrainDetail.For(heights)?.Height(p) ?? 0f;   // on the mountains beside the way
     }
 
     /// <summary>Four sides and a top over the footprint <paramref name="q"/>, drawn from both sides

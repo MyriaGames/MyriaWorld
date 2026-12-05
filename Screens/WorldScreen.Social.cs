@@ -457,6 +457,12 @@ public partial class WorldScreen
     /// <summary>Standing in a guild interior (MP7 slice 3): no weather, no night sky.</summary>
     private bool Indoors => _plots?.IsInterior(_currentFace) == true;
 
+    /// <summary>In a cave or a dungeon, under the mountains.</summary>
+    private bool Underground => _currentTerrain is "cave" or "dungeon";
+
+    /// <summary>Out of the weather and the night sky: in a guild interior or underground.</summary>
+    private bool Sheltered => Indoors || Underground;
+
     /// <summary>At the own guild's door (true: go in) or the hall's way out (false: leave), else null.</summary>
     private bool? GuildDoorAction()
     {

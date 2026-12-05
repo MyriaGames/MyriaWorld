@@ -166,7 +166,7 @@ public sealed class NavMeshRenderer : IDisposable
         var face = mesh.Faces[fi];
         var idx = face.VertexIndices;
         float cell = TerrainDetail.CellFor(face);
-        float Floor(Vector2 p) => detail.Floor(p, fi);
+        float Floor(Vector2 p) => detail.DrawFloor(p, fi);
         var corners = idx.Select(i => (Vector2)mesh.Vertices[i]).ToArray();
         // Skirts: round the face and along the fan's inner edges.
         for (int e = 0; e < corners.Length; e++) AddSkirt(bucket, Floor, corners[e], corners[(e + 1) % corners.Length]);

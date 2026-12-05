@@ -45,6 +45,7 @@ public sealed class TerrainDetail
     public const float Near = 30f;             // "near"
     public const float Snowline = 92f;
     public const float Treeline = 78f;
+    public const float StairSlope = 0.7f;      // a terrace's stairs rise this much per unit
 
     private static readonly ConditionalWeakTable<float[], TerrainDetail> ByHeights = new();
 
@@ -75,6 +76,14 @@ public sealed class TerrainDetail
                                       IReadOnlyList<Vector2> ForestSpots);
 
     public MountainMesh? Mountains { get; private set; }
+
+    /// <summary>Stairs between two terraces (a retaining wall's open gate): they lie on the lower
+    /// terrace, from <paramref name="Center"/> on the wall's line (the top, at <paramref name="High"/>)
+    /// <paramref name="Depth"/> into it (the foot, at <paramref name="Low"/>), <paramref name="Width"/> wide.</summary>
+    public sealed record Stair(Vector2 Center, Vector2 Along, Vector2 IntoLow, float Width, float Depth, float Low, float High);
+
+    public IReadOnlyList<Stair> Stairs => _stairs;
+    private readonly List<Stair> _stairs = new();
 
     private TerrainDetail(NavMesh mesh, float[] heights, IReadOnlyList<(Vector2, float)> flats)
     {
@@ -168,6 +177,7 @@ public sealed class TerrainDetail
                     if (otherVertex.Contains(v) && mesh.Landscape is { } l3 && (v >= l3.Heights.Count || float.IsNaN(l3.Heights[v])))
                         heights[v] = d.Shape(mesh.Vertices[v], flatten: true);
 
+        d.FindStairs();
         d.FindEdges(heights);
 
         // Corners of valley faces follow the function, except those shared with other ground.
@@ -183,7 +193,7 @@ public sealed class TerrainDetail
         for (int f = 0; f < mesh.Faces.Length; f++)
         {
             var face = mesh.Faces[f];
-            float a = d._valley[f] || d._under[f] || !d._covers[f] ? 0f : face.Terrain == "city" ? 0.25f : 1f;
+            float a = d._valley[f] || d._under[f] || !d._covers[f] || face.Level is not null ? 0f : face.Terrain == "city" ? 0.25f : 1f;
             foreach (int v in face.VertexIndices) d._amp[v] = MathF.Min(d._amp[v], a);
         }
 
@@ -224,7 +234,8 @@ public sealed class TerrainDetail
                 var probe = (pa + pb) / 2f + outward * 1.2f;
                 if (other < 0 && StreamDistance(probe) < _half + 0.5f) continue;              // the stream's gap
                 if (other < 0 && Lakes.Any(l => l.Contains(probe))) continue;                 // a lake shore
-                _boundary.Add((pa, pb, heights[a], heights[b]));
+                if (face.Level is { } lv) _boundary.Add((pa, pb, lv, lv));   // a terrace's edge stands at its level
+                else _boundary.Add((pa, pb, heights[a], heights[b]));
             }
         }
         foreach (var lake in Lakes)
@@ -297,13 +308,54 @@ public sealed class TerrainDetail
     /// <summary>The floor at <paramref name="p"/> (on a face with detail).</summary>
     public float Floor(Vector2 p) => Floor(p, _mesh.FindFaceIndex(p));
 
-    /// <summary>The floor of face <paramref name="f"/> at <paramref name="p"/>.</summary>
+    /// <summary>The floor of face <paramref name="f"/> at <paramref name="p"/> (where one walks: up a
+    /// terrace's stairs too).</summary>
     public float Floor(Vector2 p, int f)
     {
+        if (f >= 0 && _mesh.Faces[f].Level is { } level) return level + StairRise(p, level);
         if (f < 0 || _valley[f] || !_covers[f]) return ValleyFloor(p);
         var idx = _mesh.Faces[f].VertexIndices;
         var (h, amp) = MeanValue(idx, p);
         return amp > 0f ? h + amp * Unevenness(p) : h;
+    }
+
+    /// <summary>The floor as drawn: a terrace level (its stairs are drawn as steps on it), else as
+    /// <see cref="Floor(Vector2, int)"/>.</summary>
+    public float DrawFloor(Vector2 p, int f) =>
+        f >= 0 && _mesh.Faces[f].Level is { } level ? level : Floor(p, f);
+
+    /// <summary>How far above a terrace at <paramref name="level"/> its stairs lift <paramref name="p"/>.</summary>
+    private float StairRise(Vector2 p, float level)
+    {
+        float best = 0f;
+        foreach (var s in _stairs)
+        {
+            if (MathF.Abs(s.Low - level) > 0.01f) continue;
+            var rel = p - s.Center;
+            float u = Vector2.Dot(rel, s.Along), d = Vector2.Dot(rel, s.IntoLow);
+            if (MathF.Abs(u) > s.Width / 2f || d < -0.05f || d > s.Depth) continue;
+            best = MathF.Max(best, (s.High - s.Low) * (1f - Math.Clamp(d, 0f, s.Depth) / s.Depth));
+        }
+        return best;
+    }
+
+    /// <summary>The stairs: every open gate of a terrace wall, between the terraces on its two sides.</summary>
+    private void FindStairs()
+    {
+        foreach (var wall in _mesh.Walls.Walls)
+        {
+            if (wall.Kind != Myria.Mono.Lib.Navigation.Wall.TerraceKind) continue;
+            foreach (var g in wall.Gates)
+            {
+                if (g.Closed) continue;
+                Vector2 c = g.Center, along = g.Along, n = new(-along.Y, along.X);
+                int fa = _mesh.FindFaceIndex(c + n * 1.5f), fb = _mesh.FindFaceIndex(c - n * 1.5f);
+                if (fa < 0 || fb < 0 || _mesh.Faces[fa].Level is not { } la || _mesh.Faces[fb].Level is not { } lb) continue;
+                var (lo, hi, into) = la < lb ? (la, lb, n) : (lb, la, -n);
+                if (hi - lo < 0.2f) continue;
+                _stairs.Add(new Stair(c, along, into, g.Width, MathF.Max(2f, (hi - lo) / StairSlope), lo, hi));
+            }
+        }
     }
 
     /// <summary>The valley's floor at <paramref name="p"/>.</summary>

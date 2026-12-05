@@ -232,6 +232,7 @@ public class RoyasValleyTests
             foreach (var (other, va, vb) in Mesh.Faces[f].Portals)
             {
                 if (other < f || !Detail.Covers(other) || Detail.IsUnderground(other)) continue;
+                if (Mesh.Faces[f].Level is { } la && Mesh.Faces[other].Level is { } lb && la != lb) continue;   // terraces: a retaining wall between
                 foreach (float t in new[] { 0.25f, 0.5f, 0.75f })
                 {
                     var p = Num.Lerp(Mesh.Vertices[va], Mesh.Vertices[vb], t);
