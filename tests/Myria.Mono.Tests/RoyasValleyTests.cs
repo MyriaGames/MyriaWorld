@@ -68,6 +68,27 @@ public class RoyasValleyTests
     }
 
     [Fact]
+    public void InTheVillage_TheWaterRunsLevelWithTheFloor_NotUpTowardTheMountains()
+    {
+        // The stream's centre line in the village lies in the gap between the banks (no face).
+        foreach (float z in new[] { 40f, 30f, 15f, -12f, -40f, -65f })
+        {
+            var c = new Xna(Stream.Points.Count > 0 ? StreamX(z) : 12f, z);
+            float bank = MathF.Min(Detail.Height(c + new Xna(Stream.Width / 2f + 1f, 0)), Detail.Height(c - new Xna(Stream.Width / 2f + 1f, 0)));
+            Assert.True(MathF.Abs(Detail.Height(c) - (bank - 1.1f)) < 0.6f, $"stream at z {z}: {Detail.Height(c)} vs banks {bank}");
+        }
+    }
+
+    private static float StreamX(float z)
+    {
+        var pts = Stream.Points;
+        for (int i = 0; i + 1 < pts.Count; i++)
+            if ((pts[i].Y - z) * (pts[i + 1].Y - z) <= 0f)
+                return pts[i].X + (pts[i + 1].X - pts[i].X) * (z - pts[i].Y) / (pts[i + 1].Y - pts[i].Y);
+        return pts[0].X;
+    }
+
+    [Fact]
     public void Royas_HasOneWaypointShrine()
     {
         var (_, waypoints) = WorldDecorationSpawner.Build(Mesh, Heights);

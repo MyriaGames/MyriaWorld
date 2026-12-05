@@ -202,7 +202,13 @@ public sealed class TerrainDetail
     /// or the mountains round it.</summary>
     public float Height(float x, float z) => Height(new Vector2(x, z));
 
-    public float Height(Vector2 p) => Covers(_mesh.FindFaceIndex(p)) ? Floor(p) : Ground(p);
+    public float Height(Vector2 p)
+    {
+        int f = _mesh.FindFaceIndex(p);
+        // In a village's stream gap (no face between the banks) the valley floor goes on under the
+        // water; the mountains' rise must not lift the stream there.
+        return Covers(f) || (f < 0 && InStreamGap(p)) ? Floor(p) : Ground(p);
+    }
 
     /// <summary>The top of a bridge's deck: just above the higher of its two banks.</summary>
     public float Deck(Myria.Mono.Lib.Navigation.Bridge bridge)
