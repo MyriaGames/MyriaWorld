@@ -94,7 +94,7 @@ public static class RoyasValley
         bool Clear(Vector2 p, float fromPath, float fromWater, float fromOthers, bool onGround)
         {
             int face = mesh.FindFaceIndex(p);
-            if (onGround ? !detail.Covers(face) : face >= 0) return false;
+            if (onGround ? !detail.IsValley(face) : face >= 0) return false;
             if (detail.Lakes.Any(l => l.Contains(p))) return false;
             if (OnPath(p, fromPath)) return false;
             if (detail.StreamDistance(p) < fromWater) return false;
@@ -128,15 +128,13 @@ public static class RoyasValley
                 if (Clear(p, 6f, 10f, 4.5f, onGround: true)) Add("tree", p, 0.8f + rng.NextSingle() * 0.3f);
             }
         }
-        // Pines on the mountains' lower slopes (off the faces).
-        if (detail.Mountains is { } m)
+        // Pines on the mountains' forested lower slopes (off the faces), all round the landscape.
+        if (detail.Mountains is { ForestSpots.Count: > 0 } m)
         {
-            var pts = m.Points;
-            for (int tries = 0; tries < 6000 && list.Count < 330; tries++)
+            var spots = m.ForestSpots;
+            for (int tries = 0; tries < 8000 && list.Count < 560; tries++)
             {
-                int i = rng.Next(m.Terrain.GetLength(0)), j = rng.Next(m.Terrain.GetLength(1));
-                if (m.Terrain[i, j] != "forest") continue;
-                var c = new Vector2(pts[i, j].X, pts[i, j].Z) + new Vector2(rng.NextSingle(), rng.NextSingle()) * TerrainDetail.MountainCell;
+                var c = spots[rng.Next(spots.Count)] + new Vector2(rng.NextSingle() - 0.5f, rng.NextSingle() - 0.5f) * TerrainDetail.Fine;
                 if (!Clear(c, 3f, half + 4f, 5f, onGround: false)) continue;
                 Add("tree", c, 0.9f + rng.NextSingle() * 0.45f);
             }
@@ -159,7 +157,7 @@ public static class RoyasValley
             {
                 if (PointAlong(t.Points, along) is not { } at) break;
                 var p = at.Point + new Vector2(-at.Dir.Y, at.Dir.X) * 3f;
-                if (!detail.Covers(mesh.FindFaceIndex(p)) || mesh.FaceAt(p)?.RoomId == RoomId) continue;
+                if (!detail.IsValley(mesh.FindFaceIndex(p)) || mesh.FaceAt(p)?.RoomId == RoomId) continue;
                 list.Add(("cairn", p, 1f));
             }
         return list;

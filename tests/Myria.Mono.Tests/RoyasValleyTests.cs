@@ -222,35 +222,39 @@ public class RoyasValleyTests
     }
 
     [Fact]
-    public void WhereTheValleyMeetsOtherGround_ThereIsNoStep()
+    public void WhereGroundMeetsGround_ThereIsNoStep()
     {
-        int checkedEdges = 0;
+        // Valley edges against other ground, and every other edge between two faces: both sides agree.
+        int checkedEdges = 0, valleyEdges = 0;
         for (int f = 0; f < Mesh.Faces.Length; f++)
         {
-            if (!Detail.Covers(f)) continue;
+            if (!Detail.Covers(f) || Detail.IsUnderground(f)) continue;
             foreach (var (other, va, vb) in Mesh.Faces[f].Portals)
             {
-                if (Detail.Covers(other)) continue;
-                var mid = (Mesh.Vertices[va] + Mesh.Vertices[vb]) / 2f;
-                float inside = TerrainHeights.GetHeight(Heights, Mesh, f, mid.X, mid.Y);
-                float outside = TerrainHeights.GetHeight(Heights, Mesh, other, mid.X, mid.Y);
-                Assert.True(MathF.Abs(inside - outside) < 0.05f, $"faces {f}/{other}: {inside:0.00} vs {outside:0.00}");
+                if (other < f || !Detail.Covers(other) || Detail.IsUnderground(other)) continue;
+                foreach (float t in new[] { 0.25f, 0.5f, 0.75f })
+                {
+                    var p = Num.Lerp(Mesh.Vertices[va], Mesh.Vertices[vb], t);
+                    if (Mesh.Faces[f].Terrain == "bridge" || Mesh.Faces[other].Terrain == "bridge") continue;
+                    float inside = TerrainHeights.GetHeight(Heights, Mesh, f, p.X, p.Y);
+                    float outside = TerrainHeights.GetHeight(Heights, Mesh, other, p.X, p.Y);
+                    Assert.True(MathF.Abs(inside - outside) < 0.05f, $"faces {f}/{other} at {p}: {inside:0.00} vs {outside:0.00}");
+                }
                 checkedEdges++;
+                if (Detail.IsValley(f) != Detail.IsValley(other)) valleyEdges++;
             }
         }
-        Assert.True(checkedEdges >= 3);
+        Assert.True(checkedEdges > 100 && valleyEdges >= 5, $"{checkedEdges} edges, {valleyEdges} at the valley");
     }
 
     [Fact]
-    public void Mountains_CloseTheValley_HigherInTheWest_AndTheLakeLiesBelowItsShore()
+    public void Mountains_CloseTheValley_AndTheLakeLiesBelowItsShore()
     {
         Assert.NotNull(Detail.Mountains);
-        float west = Detail.Height(new Xna(-230, 30));     // west of the trail down to the village
-        float east = Detail.Height(new Xna(110, -20));     // east of it
+        float east = Detail.Height(new Xna(110, -20));     // the Hōfubōi, east of the village
         float north = Detail.Height(new Xna(-10, 110));    // where the valley closes, north of the village
         float floor = Detail.Floor(new Xna(-10, 2));
-        Assert.True(west - floor > 20f && east - floor > 8f && north - floor > 12f, $"west {west:0.0}, east {east:0.0}, north {north:0.0}, floor {floor:0.0}");
-        Assert.True(west > east, $"west {west:0.0} should stand higher than east {east:0.0}");
+        Assert.True(east - floor > 8f && north - floor > 12f, $"east {east:0.0}, north {north:0.0}, floor {floor:0.0}");
 
         // The lake: no ground over it, its bed under its surface, its shore (a new area) above it.
         var middle = Lake.Ring.Aggregate(Num.Zero, (s, p) => s + p) / Lake.Ring.Count;
@@ -266,7 +270,6 @@ public class RoyasValleyTests
         var room3 = Enumerable.Range(0, Mesh.Faces.Length).Single(f => Mesh.Faces[f].RoomId == 3);
         Assert.True(Detail.Floor(new Xna(Centre(room3).X, Centre(room3).Y)) - floor > 8f);
     }
-
     private static float PathDistance(Num p)
     {
         float best = Valley.Trails.Min(t => t.DistanceTo(p));

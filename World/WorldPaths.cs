@@ -4,7 +4,8 @@ using Microsoft.Xna.Framework.Graphics;
 namespace Myria.Mono.World;
 
 /// <summary>
-/// Bakes a worn-dirt path strip along every portal connection between two
+/// Bakes a worn-dirt path (a ribbon from one face's centre through the middle of the shared edge to
+/// the other's, following the ground) along every portal connection between two
 /// open-terrain navmesh faces, so adjacent rooms read as connected by an
 /// actual trail instead of just being two same-colored polygons that happen
 /// to touch. Purely derived from navmesh connectivity (no per-room hardcoded
@@ -50,11 +51,13 @@ public sealed class WorldPaths : IDisposable
                 var other = mesh.Faces[neighbor];
                 if (!EligibleTerrain.Contains(other.Terrain)) continue;
                 // A valley town (Royas) has its own path faces; no strips across its pieces.
-                if (TerrainDetail.For(heights) is { } detail && (detail.Covers(fi) || detail.Covers(neighbor))) continue;
+                if (TerrainDetail.For(heights) is { } detail && (detail.IsValley(fi) || detail.IsValley(neighbor))) continue;
 
                 Vector2 a = FaceCentroid(mesh, fi);
                 Vector2 b = FaceCentroid(mesh, neighbor);
-                AddStrip(mesh, heights, fi, neighbor, a, b, verts, idx);
+                Vector2 mid = ((Vector2)mesh.Vertices[va] + (Vector2)mesh.Vertices[vb]) / 2f;
+                // Through the middle of the shared edge, following the ground (hills and climbs).
+                AddRibbon(mesh, heights, [a, mid, b], HalfWidth, verts, idx);
             }
         }
 
@@ -100,28 +103,6 @@ public sealed class WorldPaths : IDisposable
 
     // ── Helpers ──────────────────────────────────────────────────────────────
 
-    private static void AddStrip(NavMesh mesh, float[] heights, int faceA, int faceB,
-        Vector2 a, Vector2 b, List<VertexPositionColorTexture> verts, List<int> idx)
-    {
-        Vector2 dir = b - a;
-        float   len = dir.Length();
-        if (len < 0.01f) return;
-        dir /= len;
-        Vector2 perp = new(-dir.Y, dir.X);
-        Vector2 offset = perp * HalfWidth;
-
-        Vector2 al = a - offset, ar = a + offset;
-        Vector2 bl = b - offset, br = b + offset;
-
-        Vector3 p0 = ToWorld(mesh, heights, faceA, al);
-        Vector3 p1 = ToWorld(mesh, heights, faceA, ar);
-        Vector3 p2 = ToWorld(mesh, heights, faceB, br);
-        Vector3 p3 = ToWorld(mesh, heights, faceB, bl);
-
-        var col = Color.White;
-        MeshBuilder.AddQuad(verts, idx, p0, p1, p2, p3, col);
-    }
-
     private const float TrailHalfWidth = 1.5f;
     private const float TrailStep      = 1.5f;
 
@@ -129,9 +110,14 @@ public sealed class WorldPaths : IDisposable
     /// follows the ground (valley ground where there is detail).</summary>
     private static void AddTrail(NavMesh mesh, float[] heights, Trail trail,
         List<VertexPositionColorTexture> verts, List<int> idx)
+        => AddRibbon(mesh, heights, trail.Points.Select(p => (Vector2)p).ToList(), TrailHalfWidth, verts, idx);
+
+    /// <summary>A ribbon <paramref name="halfWidth"/> to each side of <paramref name="pts"/>, sampled every
+    /// <see cref="TrailStep"/>, on the ground.</summary>
+    private static void AddRibbon(NavMesh mesh, float[] heights, IReadOnlyList<Vector2> pts, float halfWidth,
+        List<VertexPositionColorTexture> verts, List<int> idx)
     {
         var detail = TerrainDetail.For(heights);
-        var pts = trail.Points.Select(p => (Vector2)p).ToList();
         int prev = -1;
         for (int i = 0; i + 1 < pts.Count; i++)
         {
@@ -151,10 +137,10 @@ public sealed class WorldPaths : IDisposable
                 }
                 var c = Vector2.Lerp(a, b, k / (float)steps);
                 int row = verts.Count;
-                foreach (var p in new[] { c + side * TrailHalfWidth, c - side * TrailHalfWidth })
+                foreach (var p in new[] { c + side * halfWidth, c - side * halfWidth })
                 {
                     int fi = mesh.FindFaceIndex(p);
-                    float y = detail is not null && (fi < 0 || detail.Covers(fi)) ? detail.Height(p)
+                    float y = detail is not null ? detail.Height(p)
                             : TerrainHeights.GetHeight(heights, mesh, fi, p.X, p.Y);
                     verts.Add(new VertexPositionColorTexture(new Vector3(p.X, y + YOffset + 0.02f, p.Y), Color.White, p / 3f));
                 }
@@ -162,14 +148,6 @@ public sealed class WorldPaths : IDisposable
                 prev = row;
             }
         }
-    }
-
-    private static Vector3 ToWorld(NavMesh mesh, float[] heights, int fallbackFace, Vector2 xz)
-    {
-        int fi = mesh.FindFaceIndex(xz);
-        if (fi < 0) fi = fallbackFace;
-        float y = TerrainHeights.GetHeight(heights, mesh, fi, xz.X, xz.Y) + YOffset;
-        return new Vector3(xz.X, y, xz.Y);
     }
 
     private static Vector2 FaceCentroid(NavMesh mesh, int fi)

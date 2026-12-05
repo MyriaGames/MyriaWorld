@@ -62,7 +62,7 @@ public static class TerrainHeights
     public static float GetHeight(float[] heights, NavMesh mesh, int faceIndex, float x, float z)
     {
         if (faceIndex < 0 || faceIndex >= mesh.Faces.Length) return 0f;
-        if (TerrainDetail.For(heights) is { } detail && detail.Covers(faceIndex)) return detail.Walk(mesh.Faces[faceIndex], new Vector2(x, z));
+        if (TerrainDetail.For(heights) is { } detail && detail.Covers(faceIndex)) return detail.Walk(faceIndex, new Vector2(x, z));
         return GetFaceHeight(heights, mesh, faceIndex, x, z);
     }
 

@@ -43,10 +43,15 @@ public sealed class NavMeshRenderer : IDisposable
     private sealed class TerrainGroup
     {
         public required string       Terrain;
+        public required Layer        Layer;
         public required VertexBuffer Vb;
         public required IndexBuffer  Ib;
         public required int          TriCount;
     }
+
+    /// <summary>What a draw group is part of: the surface, the underground (caves, dungeons) or the
+    /// mountains between the faces. Underground, only that is drawn.</summary>
+    private enum Layer { Surface, Underground, Mountain }
 
     private readonly List<TerrainGroup> _groups = [];
 
@@ -61,11 +66,11 @@ public sealed class NavMeshRenderer : IDisposable
         // at a consistent density regardless of face size.
         const float tile = 3.0f;
 
-        var byTerrain = new Dictionary<string, (List<VertexPositionColorTexture> v, List<int> idx)>();
-        (List<VertexPositionColorTexture> v, List<int> idx) Bucket(string terrain)
+        var byTerrain = new Dictionary<(string, Layer), (List<VertexPositionColorTexture> v, List<int> idx)>();
+        (List<VertexPositionColorTexture> v, List<int> idx) Bucket(string terrain, Layer layer = Layer.Surface)
         {
-            if (!byTerrain.TryGetValue(terrain, out var b))
-                byTerrain[terrain] = b = (new List<VertexPositionColorTexture>(), new List<int>());
+            if (!byTerrain.TryGetValue((terrain, layer), out var b))
+                byTerrain[(terrain, layer)] = b = (new List<VertexPositionColorTexture>(), new List<int>());
             return b;
         }
         static VertexPositionColorTexture Vertex(float x, float h, float z)
@@ -73,7 +78,7 @@ public sealed class NavMeshRenderer : IDisposable
             // Full-brightness vertex color with a subtle height-based shade so the
             // texture itself carries the terrain's hue instead of being darkened by
             // the old flat per-terrain fill color.
-            float shade = MathHelper.Clamp(0.92f + h * 0.01f, 0.8f, 1.08f);
+            float shade = Shade(h);
             return new VertexPositionColorTexture(new Vector3(x, h, z), new Color(shade, shade, shade), new Vector2(x / tile, z / tile));
         }
 
@@ -83,9 +88,10 @@ public sealed class NavMeshRenderer : IDisposable
             var face = mesh.Faces[fi];
             if (detail?.Covers(fi) == true)
             {
-                // Valley ground: each fan triangle cut small, heights from the detail. The bridge's
-                // face has no floor: the bridge itself is drawn over the water.
-                if (face.Terrain != "bridge") AddDetailed(Bucket(face.Terrain), mesh, face, detail);
+                // Each fan triangle cut small, heights from the detail. The bridge's face has no
+                // floor: the bridge itself is drawn over the water.
+                if (face.Terrain != "bridge")
+                    AddDetailed(Bucket(face.Terrain, detail.IsUnderground(fi) ? Layer.Underground : Layer.Surface), mesh, fi, detail);
                 continue;
             }
             var bucket = Bucket(face.Terrain);
@@ -105,23 +111,17 @@ public sealed class NavMeshRenderer : IDisposable
             }
         }
 
-        // The mountains round a valley and its lake beds: forest low, then rock, snow on the high west.
+        // The mountains between the faces, and the lake beds: forest low, then rock, snow high up.
         if (detail?.Mountains is { } m)
-        {
-            var p = m.Points;
-            for (int u = 0; u < m.Terrain.GetLength(0); u++)
-                for (int w = 0; w < m.Terrain.GetLength(1); w++)
-                {
-                    if (m.Terrain[u, w] is not { } terrain) continue;
-                    Vector3 a = p[u, w], b = p[u + 1, w], c = p[u + 1, w + 1], d = p[u, w + 1];
-                    var bucket = Bucket(terrain);
-                    int s = bucket.v.Count;
-                    foreach (var q in new[] { a, b, c, d }) bucket.v.Add(Vertex(q.X, q.Y, q.Z));
-                    bucket.idx.AddRange([s, s + 1, s + 2, s, s + 2, s + 3]);
-                }
-        }
+            foreach (var (terrain, (mv, mi)) in m.ByTerrain)
+            {
+                var bucket = Bucket(terrain, Layer.Mountain);
+                int s = bucket.v.Count;
+                foreach (var q in mv) bucket.v.Add(Vertex(q.X, q.Y, q.Z));
+                foreach (int k in mi) bucket.idx.Add(s + k);
+            }
 
-        foreach (var (terrain, bucket) in byTerrain)
+        foreach (var ((terrain, layer), bucket) in byTerrain)
         {
             if (bucket.v.Count == 0) continue;
 
@@ -130,7 +130,7 @@ public sealed class NavMeshRenderer : IDisposable
             var ib = new IndexBuffer(gd, IndexElementSize.ThirtyTwoBits, bucket.idx.Count, BufferUsage.WriteOnly);
             ib.SetData(bucket.idx.ToArray());
 
-            _groups.Add(new TerrainGroup { Terrain = terrain, Vb = vb, Ib = ib, TriCount = bucket.idx.Count / 3 });
+            _groups.Add(new TerrainGroup { Terrain = terrain, Layer = layer, Vb = vb, Ib = ib, TriCount = bucket.idx.Count / 3 });
         }
 
         // Portal edge lines — drawn 5 cm above floor to avoid Z-fighting
@@ -161,31 +161,33 @@ public sealed class NavMeshRenderer : IDisposable
     /// one, its edge follows the coarser one's straight line, so there is no crack. Neighbouring fan
     /// triangles and faces may cut a shared edge differently, so those edges also get a short skirt
     /// down, hiding any hairline crack.</summary>
-    private static void AddDetailed((List<VertexPositionColorTexture> v, List<int> idx) bucket, NavMesh mesh, NavFace face, TerrainDetail detail)
+    private static void AddDetailed((List<VertexPositionColorTexture> v, List<int> idx) bucket, NavMesh mesh, int fi, TerrainDetail detail)
     {
+        var face = mesh.Faces[fi];
         var idx = face.VertexIndices;
         float cell = TerrainDetail.CellFor(face);
+        float Floor(Vector2 p) => detail.Floor(p, fi);
         var corners = idx.Select(i => (Vector2)mesh.Vertices[i]).ToArray();
         // Skirts: round the face and along the fan's inner edges.
-        for (int e = 0; e < corners.Length; e++) AddSkirt(bucket, detail, corners[e], corners[(e + 1) % corners.Length]);
-        for (int t = 2; t < corners.Length - 1; t++) AddSkirt(bucket, detail, corners[0], corners[t]);
-        for (int t = 1; t < corners.Length - 1; t++) AddFan(bucket, detail, corners[0], corners[t], corners[t + 1], cell);
+        for (int e = 0; e < corners.Length; e++) AddSkirt(bucket, Floor, corners[e], corners[(e + 1) % corners.Length]);
+        for (int t = 2; t < corners.Length - 1; t++) AddSkirt(bucket, Floor, corners[0], corners[t]);
+        for (int t = 1; t < corners.Length - 1; t++) AddFan(bucket, detail, Floor, corners[0], corners[t], corners[t + 1], cell);
     }
 
     private static VertexPositionColorTexture FloorVertex(Vector2 p, float h)
     {
         const float tile = 3.0f;
-        float shade = MathHelper.Clamp(0.92f + h * 0.01f, 0.8f, 1.08f);
+        float shade = Shade(h);
         return new VertexPositionColorTexture(new Vector3(p.X, h, p.Y), new Color(shade, shade, shade), p / tile);
     }
 
-    private static void AddSkirt((List<VertexPositionColorTexture> v, List<int> idx) bucket, TerrainDetail detail, Vector2 a, Vector2 b)
+    private static void AddSkirt((List<VertexPositionColorTexture> v, List<int> idx) bucket, Func<Vector2, float> floor, Vector2 a, Vector2 b)
     {
         int steps = TerrainDetail.Steps(Vector2.Distance(a, b));
         for (int k = 0; k < steps; k++)
         {
             Vector2 p = Vector2.Lerp(a, b, k / (float)steps), q = Vector2.Lerp(a, b, (k + 1) / (float)steps);
-            float hp = detail.Floor(p), hq = detail.Floor(q);
+            float hp = floor(p), hq = floor(q);
             int s = bucket.v.Count;
             bucket.v.Add(FloorVertex(p, hp)); bucket.v.Add(FloorVertex(q, hq));
             bucket.v.Add(FloorVertex(q, hq - 0.4f)); bucket.v.Add(FloorVertex(p, hp - 0.4f));
@@ -196,9 +198,10 @@ public sealed class NavMeshRenderer : IDisposable
     /// <summary>One fan triangle (a, b, c): a grid of n x n small triangles, those near the stream
     /// cut r x r again.</summary>
     private static void AddFan((List<VertexPositionColorTexture> v, List<int> idx) bucket, TerrainDetail detail,
-                               Vector2 a, Vector2 b, Vector2 c, float cell)
+                               Func<Vector2, float> floor, Vector2 a, Vector2 b, Vector2 c, float cell)
     {
-        int n = TerrainDetail.Steps(MathF.Max(Vector2.Distance(a, b), MathF.Max(Vector2.Distance(b, c), Vector2.Distance(a, c))), cell);
+        float area = MathF.Abs((b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X)) / 2f;
+        int n = TerrainDetail.Steps(area, MathF.Max(Vector2.Distance(a, b), MathF.Max(Vector2.Distance(b, c), Vector2.Distance(a, c))), cell);
         Vector2 P(int i, int j) => a + (b - a) * (i / (float)n) + (c - a) * (j / (float)n);
         int start = bucket.v.Count;
         var h = new float[n + 1, n + 1];
@@ -207,7 +210,7 @@ public sealed class NavMeshRenderer : IDisposable
             for (int j = 0; i + j <= n; j++)
             {
                 var p = P(i, j);
-                h[i, j] = detail.Floor(p);
+                h[i, j] = floor(p);
                 bucket.v.Add(FloorVertex(p, h[i, j]));
             }
         int Index(int i, int j) => start + i * (n + 1) - i * (i - 1) / 2 + j;
@@ -230,13 +233,13 @@ public sealed class NavMeshRenderer : IDisposable
             {
                 // Up triangle; its neighbours: across (i,j)-(i+1,j) D(i,j-1), across (i+1,j)-(i,j+1) D(i,j), across (i,j+1)-(i,j) D(i-1,j).
                 if (Up(i, j))
-                    AddFine(bucket, detail, P(i, j), P(i + 1, j), P(i, j + 1), h[i, j], h[i + 1, j], h[i, j + 1], r,
+                    AddFine(bucket, floor, P(i, j), P(i + 1, j), P(i, j + 1), h[i, j], h[i + 1, j], h[i, j + 1], r,
                             HasDown(i, j - 1) && !Down(i, j - 1), HasDown(i, j) && !Down(i, j), HasDown(i - 1, j) && !Down(i - 1, j));
                 else bucket.idx.AddRange([Index(i, j), Index(i + 1, j), Index(i, j + 1)]);
                 if (i + j + 1 >= n) continue;
                 // Down triangle (i+1,j),(i+1,j+1),(i,j+1); neighbours: U(i+1,j), U(i,j+1), U(i,j).
                 if (Down(i, j))
-                    AddFine(bucket, detail, P(i + 1, j), P(i + 1, j + 1), P(i, j + 1), h[i + 1, j], h[i + 1, j + 1], h[i, j + 1], r,
+                    AddFine(bucket, floor, P(i + 1, j), P(i + 1, j + 1), P(i, j + 1), h[i + 1, j], h[i + 1, j + 1], h[i, j + 1], r,
                             !Up(i + 1, j), !Up(i, j + 1), !Up(i, j));
                 else bucket.idx.AddRange([Index(i + 1, j), Index(i + 1, j + 1), Index(i, j + 1)]);
             }
@@ -244,7 +247,7 @@ public sealed class NavMeshRenderer : IDisposable
 
     /// <summary>A small triangle (A, B, C) cut r x r, heights from the detail; an edge next to an uncut
     /// triangle (snapAB, snapBC, snapCA) keeps that triangle's straight line.</summary>
-    private static void AddFine((List<VertexPositionColorTexture> v, List<int> idx) bucket, TerrainDetail detail,
+    private static void AddFine((List<VertexPositionColorTexture> v, List<int> idx) bucket, Func<Vector2, float> floor,
                                 Vector2 A, Vector2 B, Vector2 C, float hA, float hB, float hC, int r,
                                 bool snapAB, bool snapBC, bool snapCA)
     {
@@ -260,7 +263,7 @@ public sealed class NavMeshRenderer : IDisposable
                 else if (w == 0 && snapAB) y = MathHelper.Lerp(hA, hB, u / (float)r);
                 else if (u == 0 && snapCA) y = MathHelper.Lerp(hA, hC, w / (float)r);
                 else if (u + w == r && snapBC) y = MathHelper.Lerp(hB, hC, w / (float)r);
-                else y = detail.Floor(p);
+                else y = floor(p);
                 bucket.v.Add(FloorVertex(p, y));
             }
         int I(int u, int w) => start + u * (r + 1) - u * (u - 1) / 2 + w;
@@ -272,7 +275,10 @@ public sealed class NavMeshRenderer : IDisposable
             }
     }
 
-    public void Draw(GraphicsDevice gd, BasicEffect effect)
+    /// <summary>A little lighter high up, darker low, without washing out.</summary>
+    private static float Shade(float h) => MathHelper.Clamp(0.9f + h * 0.0015f, 0.85f, 1.08f);
+
+    public void Draw(GraphicsDevice gd, BasicEffect effect, bool underground = false)
     {
         if (_groups.Count == 0) return;
 
@@ -283,6 +289,7 @@ public sealed class NavMeshRenderer : IDisposable
         effect.TextureEnabled = true;
         foreach (var group in _groups)
         {
+            if (underground && group.Layer != Layer.Underground) continue;   // the surface hidden, under the mountains
             effect.Texture = ProceduralTextures.TerrainTile(group.Terrain);
             gd.SetVertexBuffer(group.Vb);
             gd.Indices = group.Ib;

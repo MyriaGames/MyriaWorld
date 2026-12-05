@@ -77,7 +77,7 @@ public sealed class WorldDecorations : IDisposable
         // A valley is dressed by its own layout (the old zone props predate it), on its ground and
         // on the mountains round it.
         if (_townDressing && detail is not null) { y = detail.Height(new Vector2(x, z)); return true; }
-        if (detail?.Covers(fi) == true) { y = 0f; return false; }
+        if (detail?.IsValley(fi) == true) { y = 0f; return false; }
         if (fi < 0) { y = 0f; return false; }
         y = TerrainHeights.GetHeight(_heights, _mesh, fi, x, z);
         return true;

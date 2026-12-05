@@ -36,7 +36,10 @@ public partial class WorldScreen
         // which must not happen after drawing to the back buffer has started.
         _worldMap.Prepare(gd.Viewport.Width, gd.Viewport.Height, visible: _worldMap.IsOpen || _fastTravel.IsOpen);
 
-        gd.Clear(_weather.SkyColor);
+        // Underground (a cave, a dungeon) the surface and the mountains over it are not drawn, and the
+        // dark closes in.
+        bool underground = _currentTerrain is "cave" or "dungeon";
+        gd.Clear(underground ? UndergroundDark : _weather.SkyColor);
 
         gd.DepthStencilState = DepthStencilState.Default;
         gd.RasterizerState   = RasterizerState.CullClockwise;   // fronts are counter-clockwise (glTF and MeshBuilder)
@@ -65,19 +68,26 @@ public partial class WorldScreen
         _cameraPos = headPos + camOff;
         _frameNo++;
         _weather.ApplyFog(_effect);   // distance fog from the weather; fades into SkyColor
+        if (underground)
+        {
+            _effect.FogEnabled = true;
+            _effect.FogStart = 10f;
+            _effect.FogEnd = 70f;
+            _effect.FogColor = UndergroundDark.ToVector3();
+        }
 
         // Navmesh floor
-        _navRenderer.Draw(gd, _effect);
+        _navRenderer.Draw(gd, _effect, underground);
 
         gd.RasterizerState = RasterizerState.CullClockwise;
         _effect.TextureEnabled = true;
 
         // Worn dirt path strips connecting rooms, and monster-spawn clearing decals —
         // both drawn flush against the floor, before props/characters on top of them.
-        _paths.Draw(gd, _effect);
+        if (!underground) _paths.Draw(gd, _effect);
 
         // Brooks: channel, bridges and flowing water (Royas).
-        _brooks.Draw(gd, _effect, (float)(Environment.TickCount64 % 1_000_000) / 1000f);
+        if (!underground) _brooks.Draw(gd, _effect, (float)(Environment.TickCount64 % 1_000_000) / 1000f);
         gd.RasterizerState = RasterizerState.CullClockwise;
         _effect.TextureEnabled = true;
 
@@ -338,6 +348,8 @@ public partial class WorldScreen
         _zoneOverlay.Draw(sb, _sw, _sh);   // fade banner sits on top of everything else
         sb.End();
     }
+
+    private static readonly Color UndergroundDark = new(14, 12, 18);
 
     private void DrawTargetRing(GraphicsDevice gd, Vector3 center)
     {
